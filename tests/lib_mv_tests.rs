@@ -710,6 +710,72 @@ fn test_mv_directory_rejects_moving_into_own_subdirectory() {
     assert!(source_dir.join("guide.md").exists());
 }
 
+#[test]
+#[cfg(unix)]
+fn test_mv_directory_with_dangling_symlink_succeeds() {
+    use std::os::unix::fs::symlink;
+
+    let temp_dir = TempDir::new().unwrap();
+
+    let source_dir = temp_dir.path().join("docs");
+    write_file(source_dir.join("guide.md"), "# Guide");
+    symlink("missing.md", source_dir.join("broken.md")).unwrap();
+
+    let index_file = temp_dir.path().join("index.md");
+    write_file(&index_file, "[Guide](docs/guide.md)");
+
+    let destination = temp_dir.path().join("archive").join("docs");
+    mv(
+        &source_dir,
+        &destination,
+        temp_dir.path(),
+        false,
+        &NoopProgress,
+    )
+    .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(&index_file).unwrap(),
+        "[Guide](archive/docs/guide.md)"
+    );
+    assert!(
+        fs::symlink_metadata(destination.join("broken.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn test_mv_directory_with_internal_symlink_preserves_target_path() {
+    use std::os::unix::fs::symlink;
+
+    let temp_dir = TempDir::new().unwrap();
+
+    let source_dir = temp_dir.path().join("docs");
+    write_file(source_dir.join("a.md"), "# A");
+    symlink("a.md", source_dir.join("z_alias.md")).unwrap();
+
+    let index_file = temp_dir.path().join("index.md");
+    write_file(&index_file, "[A](docs/a.md)");
+
+    let destination = temp_dir.path().join("archive").join("docs");
+    mv(
+        &source_dir,
+        &destination,
+        temp_dir.path(),
+        false,
+        &NoopProgress,
+    )
+    .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(&index_file).unwrap(),
+        "[A](archive/docs/a.md)"
+    );
+}
+
 /// Move file to a target path with non-existent intermediate directories.
 #[test]
 fn test_mv_with_nonexistent_intermediate_path() {

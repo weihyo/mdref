@@ -99,8 +99,7 @@ pub(super) fn plan_directory_replacements(
     root: &Path,
     progress: &dyn ProgressReporter,
 ) -> Result<(ReplacementPlan, SnapshotPaths)> {
-    let path_mappings =
-        build_directory_path_mappings(source_dir, source_canonical, dest_canonical)?;
+    let path_mappings = build_directory_path_mappings(source_canonical, dest_canonical)?;
     let mut replacements_by_file: ReplacementPlan = HashMap::new();
     let mut snapshot_paths: HashSet<PathBuf> = HashSet::new();
     let mut line_cache = LineCache::new();
@@ -166,39 +165,31 @@ pub(super) fn plan_directory_replacements(
 // ============= Directory-move internals =============
 
 fn build_directory_path_mappings(
-    source_dir: &Path,
     source_canonical: &Path,
     dest_canonical: &Path,
 ) -> Result<HashMap<PathBuf, PathBuf>> {
     let mut mappings = HashMap::new();
     mappings.insert(source_canonical.to_path_buf(), dest_canonical.to_path_buf());
 
-    for entry in WalkDir::new(source_dir)
+    for entry in WalkDir::new(source_canonical)
         .min_depth(1)
         .follow_links(false)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_map(std::result::Result::ok)
+        .max_open(64)
     {
-        let relative =
-            entry
+        let entry = entry.map_err(|e| {
+            let path = e
                 .path()
-                .strip_prefix(source_dir)
-                .map_err(|e| MdrefError::PathValidation {
-                    path: entry.path().to_path_buf(),
-                    details: format!(
-                        "cannot compute relative path under '{}': {e}",
-                        source_dir.display()
-                    ),
-                })?;
-        let old_path = entry
-            .path()
-            .canonicalize()
-            .map_err(|e| MdrefError::PathValidation {
-                path: entry.path().to_path_buf(),
-                details: format!("cannot canonicalize directory entry: {e}"),
-            })?;
-        mappings.insert(old_path, dest_canonical.join(relative));
+                .map_or_else(|| source_canonical.to_path_buf(), Path::to_path_buf);
+            let source = e
+                .into_io_error()
+                .unwrap_or_else(|| std::io::Error::other("unexpected directory traversal error"));
+            MdrefError::IoRead { path, source }
+        })?;
+        if entry.path_is_symlink() {
+            continue;
+        }
+        let new_path = dest_canonical.join(entry.relative_path());
+        mappings.insert(entry.into_path(), new_path);
     }
 
     Ok(mappings)
