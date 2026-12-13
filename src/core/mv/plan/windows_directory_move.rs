@@ -146,7 +146,10 @@ fn create_junction(link: &Path, target: &Path) {
         .env("MDREF_TEST_TARGET", target)
         .output()
         .unwrap();
-    assert!(output.status.success(), "junction creation failed: {output:?}");
+    assert!(
+        output.status.success(),
+        "junction creation failed: {output:?}"
+    );
     assert_reparse_point(link);
     assert_eq!(link.canonicalize().unwrap(), target.canonicalize().unwrap());
 }
@@ -281,7 +284,11 @@ fn junction_external_target_is_not_scanned_or_mapped() {
     assert_preserved_link(&fixture, "z_external");
     assert_eq!(fs::read_to_string(&outside_file).unwrap(), sentinel);
     assert_eq!(
-        fixture.destination.join("z_external").canonicalize().unwrap(),
+        fixture
+            .destination
+            .join("z_external")
+            .canonicalize()
+            .unwrap(),
         outside.canonicalize().unwrap()
     );
 }
