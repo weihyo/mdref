@@ -623,3 +623,6 @@ pub(super) fn add_destination_replacements(
         .or_default();
     extend_unique_replacements(destination_replacements, replacements);
 }
+
+#[cfg(all(test, windows))]
+mod windows_directory_move;
