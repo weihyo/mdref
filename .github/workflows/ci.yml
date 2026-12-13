@@ -49,3 +49,7 @@ jobs:
       - name: Run Windows link move regressions
         if: runner.os == 'Windows'
         run: cargo test --locked --all-features --test cli_tests test_cli_mv_preserves_inbound_path_style
+
+      - name: Run Windows directory move regressions (including symlinks)
+        if: runner.os == 'Windows'
+        run: cargo test --locked --all-features --lib windows_directory_move -- --include-ignored
