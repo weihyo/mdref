@@ -18,7 +18,7 @@ jobs:
     name: Precheck (clippy + test)
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install the pinned Rust toolchain and components
         run: rustup show active-toolchain
@@ -38,7 +38,7 @@ jobs:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Cache cargo registry & target
         uses: Swatinem/rust-cache@v2
