@@ -14,7 +14,7 @@ scripts/update_version.sh X.Y.Z --execute         # prepare and push a release t
 The release pipeline (`cargo release`) automatically:
 
 1. Bumps the version in `Cargo.toml` `[package]`.
-2. Runs `scripts/release_prepare.sh` (pre-release hook), which runs `precheck.sh`, `record_build_size.sh`, a benchmark smoke test, and promotes `## Unreleased` in `CHANGELOG.md` into `## [<version>] - <date>` (keeping `## Unreleased` at the top).
+2. Runs `scripts/release_prepare.sh` (pre-release hook), which runs the `scripts/ci.sh` verification stages, `record_build_size.sh`, a benchmark smoke test, and promotes `## Unreleased` in `CHANGELOG.md` into `## [<version>] - <date>` (keeping `## Unreleased` at the top).
 3. Commits, tags, and pushes without publishing directly to crates.io.
 
 The tagged [release workflow](./.github/workflows/release.yml) runs CI, builds all five target archives, publishes the GitHub Release with `SHA256SUMS.txt` and a signed Packslip bundle (`packslip.sigstore.json`), and then publishes the stable crate to crates.io. Prerelease tags skip crates.io. Both the GitHub Release upload and crates.io publication are idempotent on rerun: if a step fails after partial publication, rerun the same tagged workflow rather than moving a published tag.
@@ -37,10 +37,11 @@ Run `hk check --all` for read-only file checks. If the hook fixes a file, review
 - Keep code simple (KISS) and avoid repetition (DRY)
 - Use `thiserror` to define error types
 - Use the pinned stable toolchain's default rustfmt rules. Run `cargo fmt --all` to format Rust code or `cargo fmt --all --check` to check without modifying it.
-- Before committing code, run the check script:
+- Before committing code, run the read-only verification and test targets:
 
    ```bash
-   ./scripts/precheck.sh
+   make check
+   make test
    ```
 
 ## Testing
@@ -56,7 +57,7 @@ cargo bench                 # full benchmark suite
 
 ## Submitting Changes
 
-mdref follows an **Issue → Branch → PR → Rebase Merge** workflow, executed via the local `gh` CLI. The complete, copy-paste-ready SOP lives in the [`contribution-flow`](./.agents/skills/contribution-flow/SKILL.md) skill — it is the single source of truth for branch naming, commit and PR conventions, the `scripts/precheck.sh` gate, pre-merge squash-rebase, and the PR self-check. Both human and AI contributors should follow it.
+mdref follows an **Issue → Branch → PR → Rebase Merge** workflow, executed via the local `gh` CLI. The complete, copy-paste-ready SOP lives in the [`contribution-flow`](./.agents/skills/contribution-flow/SKILL.md) skill — it is the single source of truth for branch naming, commit and PR conventions, the `make check` / `make test` gate, pre-merge squash-rebase, and the PR self-check. Both human and AI contributors should follow it.
 
 ## Reporting Issues
 

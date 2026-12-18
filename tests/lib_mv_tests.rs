@@ -1219,40 +1219,32 @@ fn test_mv_same_path_preserves_references() {
 /// Moving file to itself with symlink (if supported by OS).
 /// Symlinks that resolve to the same file should be detected.
 #[test]
+#[cfg(unix)]
 fn test_mv_symlink_to_same_file() {
+    use std::os::unix::fs::symlink;
+
     let temp_dir = TempDir::new().unwrap();
 
     let real_file = temp_dir.path().join("real.md");
     write_file(&real_file, "# Real Content");
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
+    let symlink_path = temp_dir.path().join("link.md");
+    symlink(&real_file, &symlink_path).unwrap();
 
-        let symlink_path = temp_dir.path().join("link.md");
-        symlink(&real_file, &symlink_path).unwrap();
+    // Move from symlink to real file - both resolve to same content
+    let result = mv(
+        symlink_path.to_str().unwrap(),
+        real_file.to_str().unwrap(),
+        temp_dir.path(),
+        false,
+        &NoopProgress,
+    );
 
-        // Move from symlink to real file - both resolve to same content
-        let result = mv(
-            symlink_path.to_str().unwrap(),
-            real_file.to_str().unwrap(),
-            temp_dir.path(),
-            false,
-            &NoopProgress,
-        );
-
-        // Behavior should be safe - either no-op or well-defined
-        assert!(real_file.exists(), "Real file must exist");
-        assert_eq!(fs::read_to_string(&real_file).unwrap(), "# Real Content");
-        // Result can be Ok or Err, but data must be preserved
-        let _ = result;
-    }
-
-    #[cfg(not(unix))]
-    {
-        // Skip on non-Unix platforms
-        println!("Symlink test skipped on non-Unix platform");
-    }
+    // Behavior should be safe - either no-op or well-defined
+    assert!(real_file.exists(), "Real file must exist");
+    assert_eq!(fs::read_to_string(&real_file).unwrap(), "# Real Content");
+    // Result can be Ok or Err, but data must be preserved
+    let _ = result;
 }
 
 /// A symlink reference should be treated as a real reference target and rewritten

@@ -585,11 +585,12 @@ fn test_find_references_paths_have_no_dot_slash_prefix() {
     assert_eq!(result.len(), 1, "Should find exactly one reference");
     let ref_path = result[0].path.to_string_lossy();
     assert!(
-        !ref_path.starts_with("./"),
+        !ref_path.starts_with("./") && !ref_path.starts_with(r".\"),
         "Reference path should not have ./ prefix, got: {ref_path}"
     );
     assert_eq!(
-        ref_path, "sub/ref.md",
+        result[0].path,
+        Path::new("sub").join("ref.md"),
         "Reference path should be a clean relative path"
     );
 }

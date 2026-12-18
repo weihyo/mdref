@@ -6,50 +6,13 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  precheck:
-    name: Precheck (clippy + test)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install the pinned Rust toolchain and components
-        run: rustup show active-toolchain
-
-      - name: Cache cargo registry & target
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run precheck (CI mode)
-        run: ./scripts/precheck.sh --check
-
-  cross-build:
-    name: Cross-platform build (${{ matrix.os }})
-    needs: precheck
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Cache cargo registry & target
-        uses: Swatinem/rust-cache@v2
-
-      - name: cargo build
-        run: cargo build --locked --all-targets --all-features
-
-      - name: Run Windows link move regressions
-        if: runner.os == 'Windows'
-        run: cargo test --locked --all-features --test cli_tests test_cli_mv_preserves_inbound_path_style
-
-      - name: Run Windows directory move regressions (including symlinks)
-        if: runner.os == 'Windows'
-        run: cargo test --locked --all-features --lib windows_directory_move -- --include-ignored
+  ci:
+    uses: weihyo/workflows/.github/workflows/rust-ci.yml@v1

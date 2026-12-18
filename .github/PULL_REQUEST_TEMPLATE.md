@@ -23,7 +23,7 @@ Closes #
 ## Testing
 
 <!-- How did you verify the change? Commands, manual steps, etc. -->
-- [ ] `scripts/precheck.sh` passes locally
+- [ ] `make check`, `make test`, and `hk check --all` pass locally
 - [ ] New / updated tests cover the change
 
 ## Self-Check
