@@ -1,10 +1,13 @@
 //! Integration checks for the benchmark runner.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "fixture and assertion failures must fail the test"
-)]
 #![cfg(unix)]
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::unwrap_used,
+        reason = "fixture and assertion failures must fail the test"
+    )
+)]
 
 use std::{
     env, fs,

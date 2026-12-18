@@ -674,17 +674,19 @@ mod tests {
         write_file(new_target.to_str().unwrap(), "");
 
         let new_link_path = relative_path(&ref_file, &new_target).unwrap();
+        let expected_link = new_link_path.display().to_string();
         let replacements = vec![LinkReplacement {
             line: 1,
             column: 1,
             old_pattern: "](old.md)".to_string(),
-            new_pattern: format!("]({})", new_link_path.display()),
+            new_pattern: format!("]({expected_link})"),
         }];
 
         apply_replacements(&ref_file, &replacements).unwrap();
 
         let content = fs::read_to_string(&ref_file).unwrap();
-        assert!(content.contains("sub/new_target.md"));
+        assert_eq!(new_link_path, PathBuf::from("sub").join("new_target.md"));
+        assert!(content.contains(&format!("]({expected_link})")));
     }
 
     // ============= build_link_replacement with external URL =============

@@ -15,8 +15,8 @@ Maintain these repository-specific settings to match the project configuration; 
 - **Language**: English
 - **Issue policy**: Open or reuse an Issue using the matching form in `.github/ISSUE_TEMPLATE/` (`feature_request.yml`, `bug_report.yml`, or `refactor.yml`). Direct PRs without an Issue are allowed only for trivial changes (typo/comment fixes, dependency bumps, pure `cargo fmt` output, or CI tweaks).
 - **PR template**: `.github/PULL_REQUEST_TEMPLATE.md` (mandatory)
-- **Local gate**: `./scripts/precheck.sh` (or `./scripts/precheck.sh --check` when checks must not modify files)
-- **Required CI checks**: `Precheck` and `Cross-platform build (macos-latest / windows-latest)`
+- **Local gate**: `make check`, `make test`, and `hk check --all` (all Rust checks delegate to `scripts/ci.sh`)
+- **Required CI checks**: `Rust (ubuntu-24.04)`, `Rust (macos-15)`, and `Rust (windows-2025)` in `.github/workflows/ci.yml`
 - **Merge strategy**: Rebase merge after rebasing onto `origin/main` and squashing branch commits locally (`gh pr merge "<pr>" --rebase --match-head-commit "<head-sha>"`)
 - **Commit convention**: Use the rules below; no Conventional Commits `type:` prefixes
 - **Changelog**: `CHANGELOG.md` (user-facing surfaces: CLI commands, flags, output formats, exit codes, link discovery and rewrite behavior, ignore/path handling, and installer or packaging behavior)
@@ -86,10 +86,12 @@ git checkout main && git pull --ff-only &&
 Follow `AGENTS.md`, update `CHANGELOG.md` under `## Unreleased` per the Changelog rules for user-visible changes, and run the local verification gate:
 
 ```sh
-./scripts/precheck.sh
+make check
+make test
+hk check --all
 ```
 
-Use `./scripts/precheck.sh --check` when checks must not modify files. Nothing smaller replaces the gate; a single targeted test does not. In shared worktrees, all included workers must finish their paths before combined verification and staging.
+Nothing smaller replaces the gate; a single targeted test does not. In shared worktrees, all included workers must finish their paths before combined verification and staging.
 
 ## 4. Commit
 
@@ -128,13 +130,13 @@ git fetch origin main &&
   git rebase origin/main
 ```
 
-If the branch has multiple intermediate commits for one goal, collapse them locally onto `origin/main` (for example with `git reset --soft origin/main` followed by a clean `git commit`, or an interactive rebase), re-run `./scripts/precheck.sh --check` on the rewritten tip, and push safely with `--force-with-lease`:
+If the branch has multiple intermediate commits for one goal, collapse them locally onto `origin/main` (for example with `git reset --soft origin/main` followed by a clean `git commit`, or an interactive rebase), re-run `make check`, `make test`, and `hk check --all` on the rewritten tip, and push safely with `--force-with-lease`:
 
 ```sh
 git push --force-with-lease origin HEAD
 ```
 
-Never use bare `--force`. Wait for all required CI checks on the latest rebased PR head `<head-sha>`, including `Precheck` and `Cross-platform build (macos-latest / windows-latest)`. A partial list of passing jobs is not a pass. Inspect failures with `gh run view "<run-id>" --log-failed`; never bypass failed, pending, or skipped required checks.
+Never use bare `--force`. Wait for all required CI checks on the latest rebased PR head `<head-sha>`, including `Rust (ubuntu-24.04)`, `Rust (macos-15)`, and `Rust (windows-2025)`. A partial list of passing jobs is not a pass. Inspect failures with `gh run view "<run-id>" --log-failed`; never bypass failed, pending, or skipped required checks.
 
 ## 7. Merge when authorized
 

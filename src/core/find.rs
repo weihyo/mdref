@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn test_resolve_link_absolute_path() {
-        let absolute = PathBuf::from("/tmp/some_absolute_path.md");
+        let absolute = std::env::temp_dir().join("some_absolute_path.md");
         let result = resolve_link(Path::new("any/base.md"), &absolute);
         assert!(result.is_some());
         assert_eq!(result.unwrap(), absolute);

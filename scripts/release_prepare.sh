@@ -22,8 +22,11 @@ if [[ -z "$release_version" ]]; then
 	exit 1
 fi
 
-# Check code formatting, linting, and tests before release
-./scripts/precheck.sh
+# Check code formatting, linting, documentation, and tests before release
+bash scripts/ci.sh fmt
+bash scripts/ci.sh lint
+bash scripts/ci.sh doc
+bash scripts/ci.sh test
 ./scripts/record_build_size.sh
 
 # Run a quick benchmark smoke check before release
