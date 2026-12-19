@@ -8,11 +8,14 @@
 ## Development
 
 - Define all error types with `thiserror` — avoid manual `impl Display/Error`.
-- Run `make check` and `make test` before committing to verify code quality, formatting, and tests (both delegate to `scripts/ci.sh`).
+- Run `make check`, `make test` and `hk check --all` before committing. The Rust checks and tests delegate to `scripts/ci.sh`.
 - Follow the guidelines in [Testing](./doc/TESTING.md) for test structure, naming, and coverage expectations.
 
-## AI Collaboration Workflow
+## Contributions
 
-Any code change in this repository — by a human or an AI agent — MUST follow the contribution SOP defined in the [`contribution-flow`](./.agents/skills/contribution-flow/SKILL.md) skill.
+For any change intended for commit, read [contribution-flow](.agents/skills/contribution-flow/SKILL.md) before starting. Keep the [pinned copy](.agents/contribution-flow.lock.json) unchanged between upgrades. Put project rules here.
 
-That skill is the single source of truth for: when to open an Issue, branch naming, changelog updates, commit and PR conventions, the `make check` / `make test` gate, pre-merge squash-rebase, rebase merge authorization, and the PR self-check. Read it before making any commit.
+- Target `main` by default. Write in English. Open or reuse an Issue using the matching [form](.github/ISSUE_TEMPLATE/) before branching. Skip only for trivial changes (typo or comment fixes, dependency bumps, pure `cargo fmt` output or CI tweaks) or at the user's explicit request. Explain any exception in the PR.
+- Use `Refs #<issue>` in the commit and `Closes #<issue>` in the mandatory [PR template](.github/PULL_REQUEST_TEMPLATE.md) when linked.
+- For [the changelog](CHANGELOG.md), compare CLI commands, flags, output formats, exit codes, link discovery and rewriting, path and ignore handling, installation and packaging against the latest release. Follow the [release procedure](CONTRIBUTING.md#release).
+- Before merge, require all three [CI](.github/workflows/ci.yml) jobs on the latest PR head: `ci / Rust (ubuntu-24.04)`, `ci / Rust (macos-15)` and `ci / Rust (windows-2025)`.

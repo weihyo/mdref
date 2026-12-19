@@ -4,7 +4,7 @@ Thank you for considering contributing to mdref!
 
 ## Release
 
-Releases are managed by `cargo-release`. Before running release preparation, review `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) against the previous release tag so all user-visible changes are present and follow [contribution-flow](./.agents/skills/contribution-flow/SKILL.md#changelog). Run `scripts/update_version.sh` to trigger the flow:
+Releases are managed by `cargo-release`. Before running release preparation, review `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) against the previous release tag so all user-visible changes are present and follow [the changelog rules](./.agents/skills/contribution-flow/references/changelog.md). Run `scripts/update_version.sh` to trigger the flow:
 
 ```bash
 scripts/update_version.sh patch                   # dry-run a patch bump
@@ -57,7 +57,7 @@ cargo bench                 # full benchmark suite
 
 ## Submitting Changes
 
-mdref follows an **Issue → Branch → PR → Rebase Merge** workflow, executed via the local `gh` CLI. The complete, copy-paste-ready SOP lives in the [`contribution-flow`](./.agents/skills/contribution-flow/SKILL.md) skill — it is the single source of truth for branch naming, commit and PR conventions, the `make check` / `make test` gate, pre-merge squash-rebase, and the PR self-check. Both human and AI contributors should follow it.
+Start with [mdref’s contribution policy](AGENTS.md#contributions) for Issue requirements, verification and exceptions. Follow [contribution-flow](.agents/skills/contribution-flow/SKILL.md) for branch setup, commits, PRs and rebase merge. Complete the [PR checklist](.github/PULL_REQUEST_TEMPLATE.md) before requesting merge.
 
 ## Reporting Issues
 
