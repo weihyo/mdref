@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Breaking changes
+
+- New Git tags start with `v`, including prereleases. Use the full tag (e.g. `v1.2.3` or `v1.2.3-rc.1`) in GitHub release URLs. Existing tags and download URLs are unchanged.
+
 ### Bug fixes
 
 - Moving a directory no longer fails on dangling symlinks inside the directory or rewrites inbound links to an internal symlink alias instead of the target file.
