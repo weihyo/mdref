@@ -18,4 +18,4 @@ For any change intended for commit, read [contribution-flow](.agents/skills/cont
 - Target `main` by default. Write in English. Open or reuse an Issue using the matching [form](.github/ISSUE_TEMPLATE/) before branching. Skip only for trivial changes (typo or comment fixes, dependency bumps, pure `cargo fmt` output or CI tweaks) or at the user's explicit request. Explain any exception in the PR.
 - Use `Refs #<issue>` in the commit and `Closes #<issue>` in the mandatory [PR template](.github/PULL_REQUEST_TEMPLATE.md) when linked.
 - For [the changelog](CHANGELOG.md), compare CLI commands, flags, output formats, exit codes, link discovery and rewriting, path and ignore handling, installation and packaging against the latest release. Follow the [release procedure](CONTRIBUTING.md#release).
-- Before merge, require all three [CI](.github/workflows/ci.yml) jobs on the latest PR head: `ci / Rust (ubuntu-24.04)`, `ci / Rust (macos-15)` and `ci / Rust (windows-2025)`.
+- Before merge, require every [CI](.github/workflows/ci.yml) job to pass on the latest PR head, including `Lint GitHub Actions` and the full Rust matrix on Ubuntu, macOS and Windows.
