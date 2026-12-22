@@ -91,6 +91,12 @@ criterion = "0.8.2"
 tempfile = "3.27.0"
 rstest = "0.26.1"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
 opt-level = 3
 lto = "thin"
