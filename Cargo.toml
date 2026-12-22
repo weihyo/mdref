@@ -104,6 +104,6 @@ harness = false
 [package.metadata.release]
 # The tagged GitHub Actions workflow owns the registry upload.
 publish = false
-tag-name = "{{version}}"
+tag-name = "v{{version}}"
 pre-release-commit-message = "Release v{{version}}"
 pre-release-hook = ["bash", "scripts/release_prepare.sh"]

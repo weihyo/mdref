@@ -15,13 +15,13 @@ The release pipeline (`cargo release`) automatically:
 
 1. Bumps the version in `Cargo.toml` `[package]`.
 2. Runs `scripts/release_prepare.sh` (pre-release hook), which runs the `scripts/ci.sh` verification stages, `record_build_size.sh`, a benchmark smoke test, and promotes `## Unreleased` in `CHANGELOG.md` into `## [<version>] - <date>` (keeping `## Unreleased` at the top).
-3. Commits, tags, and pushes without publishing directly to crates.io.
+3. Commits, tags, and pushes without publishing directly to crates.io. Pass a bare version to the script. Git tags use a lowercase `v` (e.g. `v1.2.3` or `v1.2.3-rc.1`), but Cargo, crates.io and changelog entries use the version without it.
 
 The tagged [release workflow](./.github/workflows/release.yml) runs CI, builds all five target archives, publishes the GitHub Release with `SHA256SUMS.txt` and a signed Packslip bundle (`packslip.sigstore.json`), and then publishes the stable crate to crates.io. Prerelease tags skip crates.io. Both the GitHub Release upload and crates.io publication are idempotent on rerun: if a step fails after partial publication, rerun the same tagged workflow rather than moving a published tag.
 
 ### One-time Trusted Publishing setup
 
-1. In GitHub Settings → Environments, create `crates-io`. Allow release tags only, not branch deployments (use the tag pattern `[0-9]*.[0-9]*.[0-9]*`).
+1. In GitHub Settings → Environments, create `crates-io`. Allow tags matching `v[0-9]*.[0-9]*.[0-9]*`, not branches. Retain the old `[0-9]*.[0-9]*.[0-9]*` tag rule for reruns of historical releases.
 2. In [mdref’s crates.io settings](https://crates.io/crates/mdref/settings), add a GitHub Trusted Publisher: owner `weihyo`, repository `mdref`, workflow filename `release.yml`, environment `crates-io`.
 3. Merge the workflow before tagging the release. No stored crates.io token is needed.
 
