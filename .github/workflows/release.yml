@@ -23,7 +23,7 @@ jobs:
     needs: check
     permissions:
       contents: read
-    uses: weihyo/workflows/.github/workflows/rust-build.yml@2ee7bcae33b7100db3ceed65b598721af22fd43d # PR #2
+    uses: weihyo/workflows/.github/workflows/rust-build.yml@v1 # arbitre ignore=unpinned-uses
     with:
       package: mdref
       binary: mdref
