@@ -13,9 +13,8 @@
 
 ## Contributions
 
-For any change intended for commit, read [contribution-flow](.agents/skills/contribution-flow/SKILL.md) before starting. Keep the [pinned copy](.agents/contribution-flow.lock.json) unchanged between upgrades. Put project rules here.
+For any change intended for commit, read [contribute](.agents/skills/contribute/SKILL.md) before starting. Keep the [pinned copy](.agents/contribute.lock.json) unchanged between upgrades. Put project rules here.
 
-- Target `main` by default. Write in English. Open or reuse an Issue using the matching [form](.github/ISSUE_TEMPLATE/) before branching. Skip only for trivial changes (typo or comment fixes, dependency bumps, pure `cargo fmt` output or CI tweaks) or at the user's explicit request. Explain any exception in the PR.
-- Use `Refs #<issue>` in the commit and `Closes #<issue>` in the mandatory [PR template](.github/PULL_REQUEST_TEMPLATE.md) when linked.
+- Write in English. Use the matching [form](.github/ISSUE_TEMPLATE/) for new Issues and complete the [PR template](.github/PULL_REQUEST_TEMPLATE.md) for every PR.
 - For [the changelog](CHANGELOG.md), compare CLI commands, flags, output formats, exit codes, link discovery and rewriting, path and ignore handling, installation and packaging against the latest release. Follow the [release procedure](CONTRIBUTING.md#release).
 - Before merge, require every [CI](.github/workflows/ci.yml) job to pass on the latest PR head, including `Lint GitHub Actions` and the full Rust matrix on Ubuntu, macOS and Windows.

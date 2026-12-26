@@ -4,7 +4,7 @@ Thank you for considering contributing to mdref!
 
 ## Release
 
-Releases are managed by `cargo-release`. Before running release preparation, review `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) against the previous release tag so all user-visible changes are present and follow [the changelog rules](./.agents/skills/contribution-flow/references/changelog.md). Run `scripts/update_version.sh` to trigger the flow:
+Releases are managed by `cargo-release`. Before running release preparation, review `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) against the previous release tag so all user-visible changes are present and follow [the changelog rules](./.agents/skills/contribute/references/changelog.md). Run `scripts/update_version.sh` to trigger the flow:
 
 ```bash
 scripts/update_version.sh patch                   # dry-run a patch bump
@@ -57,10 +57,10 @@ cargo bench                 # full benchmark suite
 
 ## Submitting Changes
 
-Start with [mdref’s contribution policy](AGENTS.md#contributions) for Issue requirements, verification and exceptions. Follow [contribution-flow](.agents/skills/contribution-flow/SKILL.md) for branch setup, commits, PRs and rebase merge. Complete the [PR checklist](.github/PULL_REQUEST_TEMPLATE.md) before requesting merge.
+Read [mdref’s contribution policy](AGENTS.md#contributions) and follow [contribute](.agents/skills/contribute/SKILL.md) for branches, commits, PRs and rebase merges. If you know what to change, submit a PR using the [template](.github/PULL_REQUEST_TEMPLATE.md) without opening an Issue first. Link any existing Issue in the PR description.
 
 ## Reporting Issues
 
-If you find a bug or have a feature suggestion, please submit it on the [Issues](https://github.com/weihyo/mdref/issues) page using the matching template.
+To report a problem for later work or discuss a proposal, use the matching [Issue form](.github/ISSUE_TEMPLATE/). Check for an existing report first.
 
 Thank you for your contribution!
