@@ -263,11 +263,8 @@ fn build_replacement_for_target(
 ///   "file.md" -> ("file.md", None)
 ///   "#section" -> ("", Some("section"))  (pure anchor link)
 pub(super) fn split_link_and_anchor(link: &str) -> (&str, Option<&str>) {
-    link.find('#').map_or((link, None), |pos| {
-        let (path, anchor) = link.split_at(pos);
-        // Remove the '#' prefix from anchor
-        (path, Some(&anchor[1..]))
-    })
+    link.split_once('#')
+        .map_or((link, None), |(path, anchor)| (path, Some(anchor)))
 }
 
 /// Determine whether a local destination used an absolute filesystem path.
