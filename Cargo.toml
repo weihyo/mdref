@@ -2,7 +2,7 @@
 name = "mdref"
 version = "0.6.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 authors = ["Student Wei <studentweis@gmail.com>"]
 repository = "https://github.com/weihyo/mdref"
 description = "Markdown Reference finding and migration tool."
@@ -63,6 +63,7 @@ multiple_crate_versions = "allow"
 # Restriction lints
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+deprecated_attributes_without_note = "deny"
 dbg_macro = "deny"
 todo = "deny"
 panic = "deny"
@@ -98,6 +99,7 @@ debug = "line-tables-only"
 debug = 0
 
 [profile.release]
+trim-paths = "object"
 opt-level = 3
 lto = "thin"
 codegen-units = 1

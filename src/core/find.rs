@@ -377,10 +377,8 @@ fn resolve_and_canonicalize_link(base_file: &Path, link: &str) -> Option<PathBuf
 fn match_link_to_target(canonical_link: &Path, target: &Path) -> bool {
     if target.is_file() {
         canonical_link == target
-    } else if target.is_dir() {
-        canonical_link.starts_with(target)
     } else {
-        false
+        target.is_dir() && canonical_link.starts_with(target)
     }
 }
 

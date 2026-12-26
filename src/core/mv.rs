@@ -7,7 +7,7 @@
 //! - `plan`: turn a source→destination pair into a per-file replacement plan
 //! - `apply`: mutate the filesystem (rename / copy+delete, rewrite files,
 //!   execute under a rollback-protected transaction)
-//! - `preview`: render dry-run reports and the structured [`MovePreview`](crate::core::model::MovePreview)
+//! - `preview`: render dry-run reports and the structured [`MovePreview`]
 //!
 //! This top-level file keeps only the public API (`mv`, `preview_move`) and the
 //! three orchestration routines for regular files, case-only renames, and
