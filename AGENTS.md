@@ -17,4 +17,4 @@ For any change intended for commit, read [contribute](.agents/skills/contribute/
 
 - Write in English. Use the matching [form](.github/ISSUE_TEMPLATE/) for new Issues and complete the [PR template](.github/PULL_REQUEST_TEMPLATE.md) for every PR.
 - For [the changelog](CHANGELOG.md), compare CLI commands, flags, output formats, exit codes, link discovery and rewriting, path and ignore handling, installation and packaging against the latest release. Follow the [release procedure](CONTRIBUTING.md#release).
-- Before merge, require every [CI](.github/workflows/ci.yml) job to pass on the latest PR head, including `Lint GitHub Actions` and the full Rust matrix on Ubuntu, macOS and Windows.
+- Before merge, require the `CI` gate and every planned [CI](.github/workflows/ci.yml) job to pass on the latest PR head. Both plans require classification, Actions lint and all Linux checks. Only PRs classified as `docs` can omit macOS and Windows. Pushes to `main` and tagged releases always require the full Rust matrix.
