@@ -31,6 +31,8 @@ Install uv, then run `./scripts/init.sh` to install the development tools and th
 
 Run `hk check --all` for read-only file checks. If the hook fixes a file, review and stage the fix before retrying the commit. The Rust checks and tests below remain separate.
 
+[CI](.github/workflows/ci.yml) always runs Actions lint and the Ubuntu checks. If a PR only adds or edits files on the workflow's `docs-files` list, CI does not schedule macOS or Windows jobs. Editing `CHANGELOG.md` still runs the full matrix because [release preparation](scripts/release_prepare.sh) reads it. A cancelled or skipped job does not count as a pass.
+
 ## Code Style
 
 - Follow [Clean Code](https://www.oreilly.com/library/view/clean-code-a/9780136083238/) principles
