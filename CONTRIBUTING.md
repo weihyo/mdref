@@ -63,6 +63,6 @@ Read [mdref’s contribution policy](AGENTS.md#contributions) and follow [contri
 
 ## Reporting Issues
 
-To report a problem for later work or discuss a proposal, use the matching [Issue form](.github/ISSUE_TEMPLATE/). Check for an existing report first.
+To report a problem for later work or discuss a proposal, use a matching [Issue form](.github/ISSUE_TEMPLATE/) when one applies, or open a blank Issue. Check for an existing report first.
 
 Thank you for your contribution!
