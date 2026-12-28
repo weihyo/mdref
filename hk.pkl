@@ -107,9 +107,6 @@ steps {
     cache = true
     check = preCommitCheck("check-yaml")
   }
-  ["check-shebang-scripts-are-executable"] = (Builtins.check_shebang_scripts_are_executable) {
-    // cargo-release invokes its hook with bash.
-    exclude = "scripts/release_prepare.sh"
-  }
+  ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
   ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
 }
