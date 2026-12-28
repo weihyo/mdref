@@ -16,14 +16,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
-    uses: ./.github/workflows/ci.yml
-
-  build:
-    needs: check
+  verify:
     permissions:
       contents: read
-    uses: weihyo/workflows/.github/workflows/rust-build.yml@v1
+      actions: read
+    uses: weihyo/workflows/.github/workflows/release-verify.yml@v2
+
+  build:
+    needs: verify
+    permissions:
+      contents: read
+    uses: weihyo/workflows/.github/workflows/rust-build.yml@v2
     with:
       package: mdref
       binary: mdref
@@ -31,10 +34,10 @@ jobs:
       fat-lto: true
       targets: >-
         [
-          {"os":"macos-latest","target":"aarch64-apple-darwin"},
+          {"os":"${{ needs.verify.outputs.macos-runner }}","target":"aarch64-apple-darwin"},
           {"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"},
           {"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu"},
-          {"os":"windows-latest","target":"x86_64-pc-windows-msvc"}
+          {"os":"${{ needs.verify.outputs.windows-runner }}","target":"x86_64-pc-windows-msvc"}
         ]
 
   release:
@@ -62,6 +65,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export LC_ALL=C
+          umask 022
           mkdir -p dist
 
           for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
@@ -70,7 +75,20 @@ jobs:
             cp "binaries/${target}/mdref" "dist/${PKG_DIR}/mdref"
             chmod +x "dist/${PKG_DIR}/mdref"
             cp README.md LICENSE "dist/${PKG_DIR}/"
-            tar -C dist -cJf "dist/${PKG_DIR}.tar.xz" "${PKG_DIR}"
+            python3 - "dist/${PKG_DIR}" <<'PY'
+          import sys
+          import tarfile
+          from pathlib import Path
+
+          def normalize(entry):
+              entry.mtime = entry.uid = entry.gid = 0
+              entry.uname = entry.gname = ""
+              return entry
+
+          directory = Path(sys.argv[1])
+          with tarfile.open(f"{directory}.tar.xz", "w:xz", format=tarfile.GNU_FORMAT) as archive:
+              archive.add(directory, arcname=directory.name, filter=normalize)
+          PY
             rm -rf "dist/${PKG_DIR}"
           done
 
@@ -78,31 +96,36 @@ jobs:
           mkdir -p "dist/${PKG_DIR}"
           cp "binaries/x86_64-pc-windows-msvc/mdref.exe" "dist/${PKG_DIR}/mdref.exe"
           cp README.md LICENSE "dist/${PKG_DIR}/"
-          (cd dist && zip -rq "${PKG_DIR}.zip" "${PKG_DIR}")
+          (cd dist && export TZ=UTC && find "${PKG_DIR}" -exec touch -t 198001010000 {} + &&
+            find "${PKG_DIR}" -print | sort | zip -Xq "${PKG_DIR}.zip" -@)
           rm -rf "dist/${PKG_DIR}"
 
           (cd dist && sha256sum mdref-*.tar.xz mdref-*.zip > SHA256SUMS.txt)
 
-      - name: Publish GitHub Release
+      - name: Locate release or create draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_QUERY: |
+            query($owner:String!, $repo:String!, $tag:String!) {
+              repository(owner:$owner, name:$repo) { release(tagName:$tag) { id } }
+            }
         run: |
           set -euo pipefail
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
-          else
-            RELEASE_ARGS=(
-              "${GITHUB_REF_NAME}"
-              dist/*
-              --verify-tag
-              --target "${GITHUB_SHA}"
-              --title "${GITHUB_REF_NAME}"
-            )
-            if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
-              RELEASE_ARGS+=(--prerelease)
-            fi
-            NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
-            if [[ -f CHANGELOG.md ]] && python3 - "${GITHUB_REF_NAME#v}" "${NOTES_FILE}" <<'PY'
+          release_id="$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f tag="$GITHUB_REF_NAME" \
+            -f query="$RELEASE_QUERY" --jq '.data.repository.release.id // ""')"
+          if [[ -n "$release_id" ]]; then exit 0; fi
+          RELEASE_ARGS=(
+            "${GITHUB_REF_NAME}"
+            --draft
+            --verify-tag
+            --target "${GITHUB_SHA}"
+            --title "${GITHUB_REF_NAME}"
+          )
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            RELEASE_ARGS+=(--prerelease)
+          fi
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          if [[ -f CHANGELOG.md ]] && python3 - "${GITHUB_REF_NAME#v}" "${NOTES_FILE}" <<'PY'
           import re
           import sys
           from pathlib import Path
@@ -110,35 +133,98 @@ jobs:
           version, out_path = sys.argv[1], Path(sys.argv[2])
           text = Path("CHANGELOG.md").read_text(encoding="utf-8")
           heading = re.compile(
-              rf"^##\s+(?:\[v?{re.escape(version)}\](?:\([^)]*\))?|v?{re.escape(version)})(?:\s[^\n]*)?$",
+              rf"^##[ \t]+(?:\[v?{re.escape(version)}\](?:\([^\n)]*\))?|v?{re.escape(version)})(?:[ \t][^\n]*)?$",
               re.MULTILINE,
           )
           match = heading.search(text)
           if not match:
               sys.exit(1)
           rest = text[match.end():]
-          next_heading = re.search(r"^##\s+", rest, re.MULTILINE)
+          next_heading = re.search(r"^##[ \t]+", rest, re.MULTILINE)
           body = (rest[:next_heading.start()] if next_heading else rest).strip()
           if not body:
               sys.exit(1)
           out_path.write_text(body + "\n", encoding="utf-8")
           PY
-            then
-              RELEASE_ARGS+=(--notes-file "${NOTES_FILE}")
-            else
-              RELEASE_ARGS+=(--generate-notes)
-            fi
-            gh release create "${RELEASE_ARGS[@]}"
+          then
+            RELEASE_ARGS+=(--notes-file "${NOTES_FILE}")
+          else
+            RELEASE_ARGS+=(--generate-notes)
           fi
+          gh release create "${RELEASE_ARGS[@]}"
 
-      - name: Create and upload signed Packslip bundle
+      - name: Verify existing assets and upload only missing files
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release="$(gh release view "$GITHUB_REF_NAME" --json isDraft,assets)"
+          pending=()
+          for file in dist/*; do
+            name="${file##*/}"
+            remote="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) |
+              if .state == "uploaded" and ((.digest // "") | startswith("sha256:")) then .digest else error("unverified asset: " + .name) end' <<< "$release")"
+            if [[ -z "$remote" ]]; then
+              pending+=("$file")
+            else
+              sum="$(sha256sum "$file")"
+              if [[ "$remote" != "sha256:${sum%% *}" ]]; then
+                echo "Cannot verify the published digest of $name; refusing to replace any assets." >&2
+                exit 1
+              fi
+            fi
+          done
+
+          has_bundle="$(jq -r 'any(.assets[]; .name == "packslip.sigstore.json")' <<< "$release")"
+          if (( ${#pending[@]} )); then
+            if [[ "$has_bundle" == true ]]; then
+              echo "Signed release is missing expected assets; check its manifest before repair." >&2
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" "${pending[@]}"
+          fi
+          echo "has_bundle=$has_bundle" >> "$GITHUB_OUTPUT"
+          jq -r '"draft=\(.isDraft)"' <<< "$release" >> "$GITHUB_OUTPUT"
+
+      - name: Verify existing bundle against the tagged build
+        if: steps.assets.outputs.has_bundle == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/existing.packslip.sigstore.json"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern packslip.sigstore.json --output "$bundle"
+          for archive in dist/mdref-*.tar.xz dist/mdref-*.zip; do
+            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" --bundle "$bundle" \
+              --predicate-type https://packslip.dev/release/v1 --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+              --cert-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
+          done
+
+      - name: Sign verified artifacts
+        id: packslip
+        if: steps.assets.outputs.has_bundle == 'false'
         uses: jdx/packslip@512beebdbf8d4ecd2e60b4b4376909abcb49c609 # v1.12.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
+          upload: "false"
           artifacts: dist/mdref-*.tar.xz dist/mdref-*.zip
           bin: mdref
           token: ${{ github.token }}
+
+      - name: Upload missing bundle
+        if: steps.assets.outputs.has_bundle == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.packslip.outputs.bundle }}
+        run: gh release upload "$GITHUB_REF_NAME" "$BUNDLE"
+
+      - name: Publish complete draft
+        if: steps.assets.outputs.draft == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false
 
   publish-crates:
     name: Publish to crates.io
@@ -147,6 +233,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: crates-io
+    concurrency: crates-io-${{ github.ref }}
     permissions:
       contents: read
       id-token: write
