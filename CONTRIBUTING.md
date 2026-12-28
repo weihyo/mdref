@@ -12,7 +12,7 @@ Prepare releases on a task branch and merge them through a PR before tagging `ma
 4. Commit as `Release v<version>`, open a PR, and rebase-merge after the required CI checks pass.
 5. Once `main` CI succeeds on the merged commit, create and push an annotated `v<version>` tag on that merged commit. Git tags use a lowercase `v` (e.g. `v1.2.3` or `v1.2.3-rc.1`), while Cargo, crates.io, and changelog headings use the bare version.
 
-The tagged [release workflow](./.github/workflows/release.yml) runs CI, builds all five target archives, publishes the GitHub Release with `SHA256SUMS.txt` and a signed Packslip bundle (`packslip.sigstore.json`), and then publishes the stable crate to crates.io. Prerelease tags skip crates.io. Both the GitHub Release upload and crates.io publication are idempotent on rerun: if a step fails after partial publication, rerun the same tagged workflow rather than moving a published tag.
+The tagged [release workflow](./.github/workflows/release.yml) runs CI, builds all four target archives, publishes the GitHub Release with `SHA256SUMS.txt` and a signed Packslip bundle (`packslip.sigstore.json`), and then publishes the stable crate to crates.io. Prerelease tags skip crates.io. Both the GitHub Release upload and crates.io publication are idempotent on rerun: if a step fails after partial publication, rerun the same tagged workflow rather than moving a published tag.
 
 ### One-time Trusted Publishing setup
 

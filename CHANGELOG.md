@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Building mdref from source, including with `cargo install`, now requires Rust 1.101 or later.
 - New Git tags start with `v`, including prereleases. Use the full tag (e.g. `v1.2.3` or `v1.2.3-rc.1`) in GitHub release URLs. Existing tags and download URLs are unchanged.
+- Remove prebuilt Intel macOS (`x86_64-apple-darwin`) release archives from GitHub Releases; build from source with `cargo install mdref --locked` on Intel Macs.
 
 ### Bug fixes
 
