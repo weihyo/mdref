@@ -12,7 +12,7 @@ Prepare releases on a task branch and merge them through a PR before tagging `ma
 4. Commit as `Release v<version>`, open a PR, and rebase-merge after the required CI checks pass.
 5. Once `main` CI succeeds on the merged commit, create and push an annotated `v<version>` tag on that merged commit. Git tags use a lowercase `v` (e.g. `v1.2.3` or `v1.2.3-rc.1`), while Cargo, crates.io, and changelog headings use the bare version.
 
-The tagged [release workflow](./.github/workflows/release.yml) runs CI, builds all four target archives, publishes the GitHub Release with `SHA256SUMS.txt` and a signed Packslip bundle (`packslip.sigstore.json`), and then publishes the stable crate to crates.io. Prerelease tags skip crates.io. Both the GitHub Release upload and crates.io publication are idempotent on rerun: if a step fails after partial publication, rerun the same tagged workflow rather than moving a published tag.
+The tagged [release workflow](./.github/workflows/release.yml) verifies full 3-OS CI coverage for the release tree via `release-verify.yml@v2`, builds all four target archives, publishes the GitHub Release via an idempotent draft with `SHA256SUMS.txt` and a signed Packslip bundle (`packslip.sigstore.json`), and then publishes the stable crate to crates.io. Prerelease tags skip crates.io. Both the GitHub Release upload and crates.io publication are idempotent on rerun: if a step fails after partial publication, rerun the same tagged workflow rather than moving a published tag.
 
 ### One-time Trusted Publishing setup
 
@@ -26,7 +26,7 @@ Install uv, then run `./scripts/init.sh` to install the development tools and th
 
 Run `hk check --all` for read-only file checks. If the hook fixes a file, review and stage the fix before retrying the commit. The Rust checks and tests below remain separate.
 
-[CI](.github/workflows/ci.yml) always runs Actions lint and the Ubuntu checks. If a PR only adds or edits files on the workflow's `docs-files` list, CI does not schedule macOS or Windows jobs. Editing `CHANGELOG.md` still runs the full matrix because the [release workflow](.github/workflows/release.yml) reads it. A cancelled or skipped job does not count as a pass.
+[CI](.github/workflows/ci.yml) uses `weihyo/workflows` `@v2`: it always runs Actions lint and all Linux checks first. Non-platform PRs classified as `fast` and lockfile-free pushes to `main` stop after Linux; code PRs, lockfile updates on `main`, manual dispatches and weekly schedules run macOS and Windows after Linux succeeds. A cancelled or skipped job does not count as a pass.
 
 ## Code Style
 
