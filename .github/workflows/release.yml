@@ -31,8 +31,7 @@ jobs:
       fat-lto: true
       targets: >-
         [
-          {"os":"macos-15","target":"aarch64-apple-darwin"},
-          {"os":"macos-15-intel","target":"x86_64-apple-darwin"},
+          {"os":"macos-latest","target":"aarch64-apple-darwin"},
           {"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"},
           {"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu"},
           {"os":"windows-latest","target":"x86_64-pc-windows-msvc"}
@@ -42,7 +41,7 @@ jobs:
     name: GitHub Release & Packslip
     timeout-minutes: 30
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
@@ -65,7 +64,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
 
-          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
             PKG_DIR="mdref-${target}"
             mkdir -p "dist/${PKG_DIR}"
             cp "binaries/${target}/mdref" "dist/${PKG_DIR}/mdref"
@@ -145,7 +144,7 @@ jobs:
     name: Publish to crates.io
     needs: release
     if: ${{ !contains(github.ref_name, '-') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: crates-io
     permissions:
