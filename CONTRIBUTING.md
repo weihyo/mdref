@@ -4,18 +4,13 @@ Thank you for considering contributing to mdref!
 
 ## Release
 
-Releases are managed by `cargo-release`. Before running release preparation, review `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) against the previous release tag so all user-visible changes are present and follow [the changelog rules](./.agents/skills/contribute/references/changelog.md). Run `scripts/update_version.sh` to trigger the flow:
+Prepare releases on a task branch and merge them through a PR before tagging `main`:
 
-```bash
-scripts/update_version.sh patch                   # dry-run a patch bump
-scripts/update_version.sh X.Y.Z --execute         # prepare and push a release tag
-```
-
-The release pipeline (`cargo release`) automatically:
-
-1. Bumps the version in `Cargo.toml` `[package]`.
-2. Runs `scripts/release_prepare.sh` (pre-release hook), which runs the `scripts/ci.sh` verification stages, `record_build_size.sh`, a benchmark smoke test, and promotes `## Unreleased` in `CHANGELOG.md` into `## [<version>] - <date>` (keeping `## Unreleased` at the top).
-3. Commits, tags, and pushes without publishing directly to crates.io. Pass a bare version to the script. Git tags use a lowercase `v` (e.g. `v1.2.3` or `v1.2.3-rc.1`), but Cargo, crates.io and changelog entries use the version without it.
+1. Review `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) against the previous release tag so all user-visible changes are present and follow [the changelog rules](./.agents/skills/contribute/references/changelog.md).
+2. Update `[package].version` in [Cargo.toml](./Cargo.toml) to the bare SemVer version (e.g. `1.2.3` or `1.2.3-rc.1`), refresh [Cargo.lock](./Cargo.lock) offline with `cargo update --offline --package mdref`, and promote `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) into `## [<version>] - <date>` (keeping `## Unreleased` at the top).
+3. Run `make check`, `make test`, and `hk check --all` (and optionally `./scripts/record_build_size.sh` and `./scripts/bench.sh quick`).
+4. Commit as `Release v<version>`, open a PR, and rebase-merge after the required CI checks pass.
+5. Once `main` CI succeeds on the merged commit, create and push an annotated `v<version>` tag on that merged commit. Git tags use a lowercase `v` (e.g. `v1.2.3` or `v1.2.3-rc.1`), while Cargo, crates.io, and changelog headings use the bare version.
 
 The tagged [release workflow](./.github/workflows/release.yml) runs CI, builds all five target archives, publishes the GitHub Release with `SHA256SUMS.txt` and a signed Packslip bundle (`packslip.sigstore.json`), and then publishes the stable crate to crates.io. Prerelease tags skip crates.io. Both the GitHub Release upload and crates.io publication are idempotent on rerun: if a step fails after partial publication, rerun the same tagged workflow rather than moving a published tag.
 
@@ -31,7 +26,7 @@ Install uv, then run `./scripts/init.sh` to install the development tools and th
 
 Run `hk check --all` for read-only file checks. If the hook fixes a file, review and stage the fix before retrying the commit. The Rust checks and tests below remain separate.
 
-[CI](.github/workflows/ci.yml) always runs Actions lint and the Ubuntu checks. If a PR only adds or edits files on the workflow's `docs-files` list, CI does not schedule macOS or Windows jobs. Editing `CHANGELOG.md` still runs the full matrix because [release preparation](scripts/release_prepare.sh) reads it. A cancelled or skipped job does not count as a pass.
+[CI](.github/workflows/ci.yml) always runs Actions lint and the Ubuntu checks. If a PR only adds or edits files on the workflow's `docs-files` list, CI does not schedule macOS or Windows jobs. Editing `CHANGELOG.md` still runs the full matrix because the [release workflow](.github/workflows/release.yml) reads it. A cancelled or skipped job does not count as a pass.
 
 ## Code Style
 
