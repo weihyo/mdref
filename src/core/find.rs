@@ -298,24 +298,40 @@ fn is_reference_style_link(source_content: &str, sourcepos: &comrak::nodes::Sour
     let start_line = sourcepos.start.line;
     let end_line = sourcepos.end.line;
 
-    if start_line == 0 || start_line > lines.len() {
+    if start_line == 0
+        || end_line < start_line
+        || sourcepos.start.column == 0
+        || sourcepos.end.column == 0
+    {
         return false;
     }
-
-    // Extract the source text covered by this node's span
-    let line = lines[start_line - 1];
-    let start_col = sourcepos.start.column.saturating_sub(1);
-    let node_text = if start_line == end_line {
-        let end_col = sourcepos.end.column.min(line.len());
-        &line[start_col..end_col]
-    } else {
-        // Multi-line node: just check the first line from the start column
-        &line[start_col..]
+    let Some(node_lines) = lines.get(start_line - 1..end_line) else {
+        return false;
     };
 
-    // An inline link has `](` in the node text; a reference-style link does not.
-    // Instead, reference-style links have `][` (e.g. `[text][ref]`).
-    !node_text.contains("](")
+    // Comrak uses 1-based byte columns with an inclusive end. Inspect every
+    // covered line, excluding text before and after the node. The `](` marker
+    // cannot cross a newline, so the slices do not need to be joined.
+    for (index, line) in node_lines.iter().enumerate() {
+        let start_col = if index == 0 {
+            sourcepos.start.column - 1
+        } else {
+            0
+        };
+        let end_col = if index + 1 == node_lines.len() {
+            sourcepos.end.column
+        } else {
+            line.len()
+        };
+        // Invalid ranges, including non-UTF-8 boundaries, must not panic.
+        let Some(node_text) = line.get(start_col..end_col) else {
+            return false;
+        };
+        if node_text.contains("](") {
+            return false;
+        }
+    }
+    true
 }
 
 /// Determine whether a markdown link (found in `file_path`) refers to `target_canonical`.
@@ -412,10 +428,35 @@ fn resolve_link(base_path: &Path, link_path: &Path) -> Option<PathBuf> {
     reason = "fixture and assertion failures must fail the test"
 )]
 mod tests {
+    use rstest::rstest;
     use tempfile::TempDir;
 
     use super::*;
     use crate::test_utils::write_file;
+
+    #[rstest]
+    #[case::zero_start_line((0, 1), (1, 7))]
+    #[case::zero_start_column((1, 0), (1, 7))]
+    #[case::missing_start_line((3, 1), (3, 1))]
+    #[case::missing_end_line((1, 1), (3, 1))]
+    #[case::reversed_lines((2, 1), (1, 7))]
+    #[case::reversed_columns((1, 7), (1, 3))]
+    #[case::start_past_line((1, 20), (2, 9))]
+    #[case::end_past_line((1, 1), (1, 20))]
+    #[case::zero_end_column((1, 1), (1, 0))]
+    #[case::start_inside_utf8((1, 2), (1, 7))]
+    #[case::end_inside_utf8((1, 1), (1, 1))]
+    #[case::multiline_end_inside_utf8((1, 1), (2, 1))]
+    fn test_is_reference_style_link_invalid_span_returns_false(
+        #[case] start: (usize, usize),
+        #[case] end: (usize, usize),
+    ) {
+        let sourcepos = comrak::nodes::Sourcepos {
+            start: start.into(),
+            end: end.into(),
+        };
+        assert!(!is_reference_style_link("é[ref]\n🙂[ref]", &sourcepos));
+    }
 
     // ============= resolve_link tests =============
 

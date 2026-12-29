@@ -6,7 +6,7 @@
 )]
 use std::{fs, io::Write, path::Path};
 
-use mdref::{MdrefError, NoopProgress, Reference, find_links, find_references};
+use mdref::{LinkType, MdrefError, NoopProgress, Reference, find_links, find_references};
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -71,6 +71,89 @@ fn test_find_links_returns_empty_for_non_markdown_file() {
 }
 
 // ============= find_links core behavior tests =============
+
+#[rstest]
+#[case::multiline_text(
+    "[single](target.md)\n\n[two\nlines](target.md)\n",
+    "target.md",
+    &[(1, 1), (3, 1)]
+)]
+#[case::unicode(
+    "前🙂 [单行](目标.md) 后\n\n前🙂 [两\n行](目标.md) 后",
+    "目标.md",
+    &[(1, 9), (3, 9)]
+)]
+#[case::multiline_destination("[two\nlines](\ntarget.md\n)", "target.md", &[(1, 1)])]
+#[case::multiline_title("[two\nlines](target.md\n\"title\")", "target.md", &[(1, 1)])]
+fn test_find_multiline_inline_links_reports_all_positions(
+    #[case] content: &str,
+    #[case] destination: &str,
+    #[case] positions: &[(usize, usize)],
+    #[values("\n", "\r\n")] newline: &str,
+) {
+    let temp_dir = TempDir::new().unwrap();
+    let source = temp_dir.path().join("source.md");
+    let target = temp_dir.path().join(destination);
+    write_file(&source, &content.replace('\n', newline));
+    write_file(&target, "hello\n");
+
+    for results in [
+        find_links(&source).unwrap(),
+        find_references(&target, temp_dir.path(), &NoopProgress).unwrap(),
+    ] {
+        assert_eq!(
+            results
+                .iter()
+                .map(|r| (r.line, r.column))
+                .collect::<Vec<_>>(),
+            positions
+        );
+        assert!(results.iter().all(|r| {
+            r.path == source && r.link_text == destination && r.link_type == LinkType::Inline
+        }));
+    }
+}
+
+#[rstest]
+#[case::full("[两\n行][ref]", "ref")]
+#[case::separate_label("[两\n行]\n[ref]", "ref")]
+#[case::collapsed("[两\n行][]", "两 行")]
+#[case::shortcut("[两\n行]", "两 行")]
+fn test_find_multiline_reference_links_reports_definition_once(
+    #[case] usage: &str,
+    #[case] label: &str,
+    #[values("\n", "\r\n")] newline: &str,
+) {
+    let temp_dir = TempDir::new().unwrap();
+    let source = temp_dir.path().join("source.md");
+    let target = temp_dir.path().join("target.md");
+    // Inline links before and after the usage must not affect its classification.
+    let content =
+        format!("[before](target.md) {usage} [after](target.md)\n\n[{label}]: target.md\n");
+    write_file(&source, &content.replace('\n', newline));
+    write_file(&target, "hello\n");
+
+    for results in [
+        find_links(&source).unwrap(),
+        find_references(&target, temp_dir.path(), &NoopProgress).unwrap(),
+    ] {
+        assert_eq!(results.len(), 3, "{results:?}");
+        assert!(
+            results
+                .iter()
+                .all(|r| r.path == source && r.link_text == "target.md")
+        );
+        assert_eq!((results[0].line, results[0].column), (1, 1));
+        assert_eq!(results[0].link_type, LinkType::Inline);
+        assert_eq!(results[1].line, usage.lines().count());
+        assert_eq!(results[1].link_type, LinkType::Inline);
+        assert_eq!(
+            (results[2].line, results[2].column),
+            (usage.lines().count() + 2, 1)
+        );
+        assert_eq!(results[2].link_type, LinkType::ReferenceDefinition);
+    }
+}
 
 /// `find_links` should correctly extract all markdown links from a file.
 #[test]
