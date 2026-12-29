@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug fixes
 
+- Link discovery now includes inline links whose text spans multiple lines.
 - Moving a directory no longer fails on dangling symlinks inside the directory or rewrites inbound links to an internal symlink alias instead of the target file.
 
 ## [0.6.0] - 2026-12-10
