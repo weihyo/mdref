@@ -12,7 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug fixes
 
-- Link discovery now includes inline links whose text spans multiple lines.
+- Link discovery and file or directory moves now handle inline links whose text or destination spans multiple lines, preserving labels and titles.
 - Moving a directory no longer fails on dangling symlinks inside the directory or rewrites inbound links to an internal symlink alias instead of the target file.
 
 ## [0.6.0] - 2026-12-10

@@ -146,7 +146,7 @@ pub(super) fn apply_replacements(file_path: &Path, replacements: &[LinkReplaceme
     for &idx in &sorted_indices {
         let replacement = &replacements[idx];
 
-        if replacement.line > lines.len() {
+        if replacement.line == 0 || replacement.line > lines.len() {
             return Err(MdrefError::InvalidLineReference {
                 path: file_path.to_path_buf(),
                 line: replacement.line,
@@ -154,27 +154,27 @@ pub(super) fn apply_replacements(file_path: &Path, replacements: &[LinkReplaceme
             });
         }
 
-        let line = &lines[replacement.line - 1].0;
-        let col = replacement.column.saturating_sub(1); // Convert to 0-based index
+        let line = &mut lines[replacement.line - 1].0;
+        let col = replacement.column.checked_sub(1);
+        let range = col.and_then(|start| {
+            start
+                .checked_add(replacement.old_pattern.len())
+                .map(|end| start..end)
+        });
 
-        // Search for the old_pattern starting from the column position.
-        // This ensures we replace the correct occurrence when multiple identical links exist.
-        if let Some(pos) = line[col..].find(&replacement.old_pattern) {
-            let actual_pos = col + pos;
-            let end_pos = actual_pos + replacement.old_pattern.len();
-            let new_line = format!(
-                "{}{}{}",
-                &line[..actual_pos],
-                replacement.new_pattern,
-                &line[end_pos..]
-            );
-            lines[replacement.line - 1].0 = new_line;
+        // Apply only at the planned byte range. A stale or invalid position,
+        // including a position inside UTF-8, is an error rather than a search
+        // for a different occurrence on the same line.
+        if let Some(range) =
+            range.filter(|range| line.get(range.clone()) == Some(replacement.old_pattern.as_str()))
+        {
+            line.replace_range(range, &replacement.new_pattern);
         } else {
             return Err(MdrefError::PathValidation {
                 path: file_path.to_path_buf(),
                 details: format!(
-                    "could not find link '{}' in line {}",
-                    replacement.old_pattern, replacement.line
+                    "could not find link '{}' at {}:{}",
+                    replacement.old_pattern, replacement.line, replacement.column
                 ),
             });
         }

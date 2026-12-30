@@ -1,17 +1,20 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs,
     path::{Path, PathBuf},
 };
 
 use comrak::{
     Arena,
-    nodes::{AstNode, NodeValue},
+    nodes::{AstNode, LineColumn, NodeValue, Sourcepos},
     parse_document,
 };
 use rayon::prelude::*;
 
 use super::{
+    inline_source::{
+        DestinationStyle, complete_inline_text, inline_destination, inline_source_text,
+    },
     progress::ProgressReporter,
     util::{
         collect_markdown_files, is_external_url, strip_anchor, strip_utf8_bom_prefix,
@@ -19,6 +22,121 @@ use super::{
     },
 };
 use crate::{Reference, Result};
+
+// Move planning needs the complete inline node span. Keep it internal so
+// discovery callers still receive the same opening line/column and public API.
+#[derive(Debug)]
+pub(super) struct LocatedReference {
+    pub(super) reference: Reference,
+    pub(super) inline: Option<InlineSource>,
+}
+
+#[derive(Debug)]
+pub(super) struct InlineSource {
+    pub(super) span: Sourcepos,
+    pub(super) destination: Option<DestinationLocation>,
+}
+
+#[derive(Debug)]
+pub(super) struct DestinationLocation {
+    pub(super) position: LineColumn,
+    pub(super) old_pattern: String,
+    pub(super) style: DestinationStyle,
+}
+
+// Comrak 0.52 consumes line breaks inside an inline destination or title
+// without advancing its logical line counter. Track those breaks in each block
+// so the next link's virtual line/column maps back to its real source bytes.
+fn physical_position(
+    position: LineColumn,
+    lines: &[&str],
+    line_breaks: &[usize],
+    hidden_breaks: &BTreeSet<usize>,
+) -> Option<LineColumn> {
+    let mut line = position.line;
+    for &hidden in hidden_breaks {
+        if hidden >= line {
+            break;
+        }
+        line += 1;
+    }
+    let mut column = position.column;
+    loop {
+        let text = lines.get(line.checked_sub(1)?)?;
+        if column <= text.len() {
+            return (column > 0).then_some(LineColumn { line, column });
+        }
+        if !hidden_breaks.contains(&line) {
+            return None;
+        }
+        column = column.checked_sub(text.len() + line_breaks.get(line - 1)?)?;
+        line += 1;
+    }
+}
+
+fn inline_source<'a>(
+    node: &'a AstNode<'a>,
+    span: Sourcepos,
+    url: &str,
+    title: &str,
+    lines: &[&str],
+    line_breaks: &[usize],
+    hidden_breaks: &mut BTreeSet<usize>,
+) -> Option<InlineSource> {
+    let block_end = node
+        .ancestors()
+        .find_map(|ancestor| {
+            let data = ancestor.data.borrow();
+            data.value.block().then_some(data.sourcepos.end)
+        })
+        .unwrap_or(span.end);
+
+    let start = physical_position(span.start, lines, line_breaks, hidden_breaks)?;
+    let end = physical_position(span.end, lines, line_breaks, hidden_breaks).unwrap_or(start);
+    let mut span = Sourcepos { start, end };
+
+    let location = if !is_reference_style_link_in_lines(lines, &span)
+        && let Some(text) = complete_inline_text(lines, &span, block_end, url, title)
+        && let Some(destination) = inline_destination(&text, url, title)
+    {
+        // Only line breaks in the destination/title are hidden from
+        // Comrak, not real soft breaks in the label.
+        let mut line = start.line;
+        for (index, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                if index > destination.marker {
+                    hidden_breaks.insert(line);
+                }
+                line += 1;
+            }
+        }
+        span.end = LineColumn {
+            line,
+            column: text
+                .rsplit_once('\n')
+                .map_or_else(|| start.column + text.len() - 1, |(_, last)| last.len()),
+        };
+        let prefix = &text[..destination.offset];
+        let position = LineColumn {
+            line: start.line + prefix.bytes().filter(|&b| b == b'\n').count(),
+            column: prefix
+                .rsplit_once('\n')
+                .map_or_else(|| start.column + prefix.len(), |(_, last)| last.len() + 1),
+        };
+        Some(DestinationLocation {
+            position,
+            old_pattern: destination.old_pattern.to_string(),
+            style: destination.style,
+        })
+    } else {
+        None
+    };
+
+    Some(InlineSource {
+        span,
+        destination: location,
+    })
+}
 
 /// Find all references to a given file within Markdown files in the specified root directory.
 ///
@@ -43,6 +161,21 @@ where
     P: AsRef<Path>,
     B: AsRef<Path>,
 {
+    Ok(find_located_references(path, root_dir, progress)?
+        .into_iter()
+        .map(|located| located.reference)
+        .collect())
+}
+
+pub(super) fn find_located_references<P, B>(
+    path: P,
+    root_dir: B,
+    progress: &dyn ProgressReporter,
+) -> Result<Vec<LocatedReference>>
+where
+    P: AsRef<Path>,
+    B: AsRef<Path>,
+{
     let canonical_path = path
         .as_ref()
         .canonicalize()
@@ -54,14 +187,14 @@ where
 
     progress.set_total(markdown_files.len() as u64);
 
-    let results: Vec<Result<Vec<Reference>>> = markdown_files
+    let results: Vec<Result<Vec<LocatedReference>>> = markdown_files
         .par_iter()
         .map(|path| {
             let content = fs::read_to_string(path).map_err(|e| crate::MdrefError::IoRead {
                 path: path.clone(),
                 source: e,
             })?;
-            let refs = process_md_file(&content, path, Some(&canonical_path));
+            let refs = process_located_md_file(&content, path, Some(&canonical_path));
             progress.inc(1);
             Ok(refs)
         })
@@ -80,6 +213,13 @@ where
 /// # Errors
 /// Returns an error if the Markdown file cannot be read as UTF-8.
 pub fn find_links<P: AsRef<Path>>(filepath: P) -> Result<Vec<Reference>> {
+    Ok(find_located_links(filepath)?
+        .into_iter()
+        .map(|located| located.reference)
+        .collect())
+}
+
+pub(super) fn find_located_links<P: AsRef<Path>>(filepath: P) -> Result<Vec<LocatedReference>> {
     let filepath = filepath.as_ref();
 
     // Only markdown files are processed.
@@ -90,15 +230,27 @@ pub fn find_links<P: AsRef<Path>>(filepath: P) -> Result<Vec<Reference>> {
         path: filepath.to_path_buf(),
         source: e,
     })?;
-    Ok(process_md_file(&content, filepath, None))
+    Ok(process_located_md_file(&content, filepath, None))
 }
 
 /// Process a single Markdown file's content to find links referencing the target file.
+#[cfg(test)]
 fn process_md_file(
     content: &str,
     file_path: &Path,
     target_canonical: Option<&Path>,
 ) -> Vec<Reference> {
+    process_located_md_file(content, file_path, target_canonical)
+        .into_iter()
+        .map(|located| located.reference)
+        .collect()
+}
+
+fn process_located_md_file(
+    content: &str,
+    file_path: &Path,
+    target_canonical: Option<&Path>,
+) -> Vec<LocatedReference> {
     let arena = Arena::new();
     let root = parse_document(&arena, content, &comrak::Options::default());
     let ignored_lines = collect_ignored_reference_definition_lines(root);
@@ -113,18 +265,40 @@ fn process_md_file(
     // We detect reference-style links by checking if the source text at the
     // node's position contains the `](` pattern (inline) vs `][` pattern (reference).
     let mut results = Vec::new();
-    collect_links(root, file_path, target_canonical, content, &mut results);
+    let lines = content.lines().collect::<Vec<_>>();
+    let line_breaks = content
+        .split_inclusive('\n')
+        .map(|line| {
+            if line.ends_with("\r\n") {
+                2
+            } else {
+                usize::from(line.ends_with('\n'))
+            }
+        })
+        .collect::<Vec<_>>();
+    collect_links(
+        root,
+        file_path,
+        target_canonical,
+        &lines,
+        &line_breaks,
+        &mut BTreeSet::new(),
+        &mut results,
+    );
 
     // Step 3: Add reference definitions as References.
     for (line_number, url, column) in &ref_defs {
         if process_link(file_path, target_canonical, url) {
-            results.push(Reference::with_link_type(
-                file_path.to_path_buf(),
-                *line_number,
-                *column,
-                url.clone(),
-                crate::LinkType::ReferenceDefinition,
-            ));
+            results.push(LocatedReference {
+                reference: Reference::with_link_type(
+                    file_path.to_path_buf(),
+                    *line_number,
+                    *column,
+                    url.clone(),
+                    crate::LinkType::ReferenceDefinition,
+                ),
+                inline: None,
+            });
         }
     }
 
@@ -242,48 +416,59 @@ fn collect_links<'a>(
     node: &'a AstNode<'a>,
     file_path: &Path,
     target_canonical: Option<&Path>,
-    source_content: &str,
-    results: &mut Vec<Reference>,
+    lines: &[&str],
+    line_breaks: &[usize],
+    hidden_breaks: &mut BTreeSet<usize>,
+    results: &mut Vec<LocatedReference>,
 ) {
     let data = node.data.borrow();
+    // Block positions are absolute again; hidden breaks only affect siblings
+    // and nested inlines in the same block.
+    let mut block_breaks = BTreeSet::new();
+    let hidden_breaks = if data.value.block() {
+        &mut block_breaks
+    } else {
+        hidden_breaks
+    };
 
-    match &data.value {
-        NodeValue::Link(destination) => {
-            let url = &destination.url;
-            // Determine if this AST link is an inline link or a reference-style link
-            // by inspecting the source text at the node's position.
-            // Reference-style links are handled via definition-line scanning.
-            if !is_reference_style_link(source_content, &data.sourcepos)
-                && process_link(file_path, target_canonical, url)
-            {
-                let line = data.sourcepos.start.line;
-                let column = data.sourcepos.start.column;
-                results.push(Reference::new(
+    if let NodeValue::Link(destination) | NodeValue::Image(destination) = &data.value {
+        let url = &destination.url;
+        let inline = inline_source(
+            node,
+            data.sourcepos,
+            url,
+            &destination.title,
+            lines,
+            line_breaks,
+            hidden_breaks,
+        );
+        let span = inline.as_ref().map_or(data.sourcepos, |source| source.span);
+        let is_definition_use = inline.as_ref().is_some_and(|source| {
+            source.destination.is_none() && is_reference_style_link_in_lines(lines, &span)
+        });
+        if !is_definition_use && process_link(file_path, target_canonical, url) {
+            results.push(LocatedReference {
+                reference: Reference::new(
                     file_path.to_path_buf(),
-                    line,
-                    column,
+                    span.start.line,
+                    span.start.column,
                     url.clone(),
-                ));
-            }
+                ),
+                inline,
+            });
         }
-        NodeValue::Image(image) => {
-            let url = &image.url;
-            if process_link(file_path, target_canonical, url) {
-                let line = data.sourcepos.start.line;
-                let column = data.sourcepos.start.column;
-                results.push(Reference::new(
-                    file_path.to_path_buf(),
-                    line,
-                    column,
-                    url.clone(),
-                ));
-            }
-        }
-        _ => {}
     }
 
     for child in node.children() {
-        collect_links(child, file_path, target_canonical, source_content, results);
+        collect_links(
+            child,
+            file_path,
+            target_canonical,
+            lines,
+            line_breaks,
+            hidden_breaks,
+            results,
+        );
     }
 }
 
@@ -293,45 +478,16 @@ fn collect_links<'a>(
 /// We inspect the source text spanning the node's position. An inline link
 /// always contains `](` between the text and URL, while a reference-style
 /// link contains `][` instead.
-fn is_reference_style_link(source_content: &str, sourcepos: &comrak::nodes::Sourcepos) -> bool {
-    let lines: Vec<&str> = source_content.lines().collect();
-    let start_line = sourcepos.start.line;
-    let end_line = sourcepos.end.line;
+#[cfg(test)]
+fn is_reference_style_link(source_content: &str, sourcepos: &Sourcepos) -> bool {
+    is_reference_style_link_in_lines(&source_content.lines().collect::<Vec<_>>(), sourcepos)
+}
 
-    if start_line == 0
-        || end_line < start_line
-        || sourcepos.start.column == 0
-        || sourcepos.end.column == 0
-    {
-        return false;
-    }
-    let Some(node_lines) = lines.get(start_line - 1..end_line) else {
-        return false;
-    };
-
-    // Comrak uses 1-based byte columns with an inclusive end. Inspect every
-    // covered line, excluding text before and after the node. The `](` marker
-    // cannot cross a newline, so the slices do not need to be joined.
-    for (index, line) in node_lines.iter().enumerate() {
-        let start_col = if index == 0 {
-            sourcepos.start.column - 1
-        } else {
-            0
-        };
-        let end_col = if index + 1 == node_lines.len() {
-            sourcepos.end.column
-        } else {
-            line.len()
-        };
-        // Invalid ranges, including non-UTF-8 boundaries, must not panic.
-        let Some(node_text) = line.get(start_col..end_col) else {
-            return false;
-        };
-        if node_text.contains("](") {
-            return false;
-        }
-    }
-    true
+fn is_reference_style_link_in_lines(lines: &[&str], sourcepos: &Sourcepos) -> bool {
+    // A truncated source span is not evidence of reference syntax. Require
+    // the closing bracket and checked byte boundaries before skipping it.
+    inline_source_text(lines, sourcepos)
+        .is_some_and(|text| text.ends_with(']') && !text.contains("]("))
 }
 
 /// Determine whether a markdown link (found in `file_path`) refers to `target_canonical`.
@@ -451,7 +607,7 @@ mod tests {
         #[case] start: (usize, usize),
         #[case] end: (usize, usize),
     ) {
-        let sourcepos = comrak::nodes::Sourcepos {
+        let sourcepos = Sourcepos {
             start: start.into(),
             end: end.into(),
         };

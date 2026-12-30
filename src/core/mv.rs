@@ -37,7 +37,7 @@ use self::{
 pub use crate::core::model::MovePreview;
 use crate::{
     Result,
-    core::{find::find_references, model::MoveTransaction, progress::ProgressReporter},
+    core::{find::find_located_references, model::MoveTransaction, progress::ProgressReporter},
 };
 
 // ============= Public API =============
@@ -145,7 +145,7 @@ fn preview_regular_file_move(
         };
 
     progress.set_message("Scanning references...");
-    let references = find_references(source, root, progress)?;
+    let references = find_located_references(source, root, progress)?;
     let mut replacements_by_file = plan_external_replacements(&references, &resolved_dest)?;
     replacements_by_file.remove(source);
     let internal_replacements = plan_internal_replacements(source, source, &resolved_dest)?;
@@ -169,7 +169,7 @@ fn preview_case_only_file_move(
     progress: &dyn ProgressReporter,
 ) -> Result<MovePreview> {
     progress.set_message("Scanning references...");
-    let references = find_references(source, root, progress)?;
+    let references = find_located_references(source, root, progress)?;
     let mut replacements_by_file =
         plan_case_only_external_replacements(&references, resolved_dest)?;
     move_source_replacements_to_destination(&mut replacements_by_file, source, resolved_dest);
@@ -240,7 +240,7 @@ fn mv_regular_file(
 
     // Phase 1: Plan — pure computation, no side effects.
     progress.set_message("Scanning references...");
-    let references = find_references(source, root, progress)?;
+    let references = find_located_references(source, root, progress)?;
     let mut replacements_by_file = plan_external_replacements(&references, &resolved_dest)?;
     replacements_by_file.remove(source);
     let internal_replacements = plan_internal_replacements(source, source, &resolved_dest)?;
@@ -333,7 +333,7 @@ fn mv_case_only_file(
     progress: &dyn ProgressReporter,
 ) -> Result<()> {
     progress.set_message("Scanning references...");
-    let references = find_references(source, root, progress)?;
+    let references = find_located_references(source, root, progress)?;
     let mut replacements_by_file =
         plan_case_only_external_replacements(&references, resolved_dest)?;
     move_source_replacements_to_destination(&mut replacements_by_file, source, resolved_dest);
@@ -435,7 +435,11 @@ mod tests {
     };
     use crate::{
         MdrefError, Reference,
-        core::{model::LinkReplacement, util::relative_path},
+        core::{
+            find::{LocatedReference, find_located_links},
+            model::LinkReplacement,
+            util::relative_path,
+        },
         test_utils::write_file,
     };
 
@@ -449,7 +453,7 @@ mod tests {
 
         let replacements = vec![LinkReplacement {
             line: 1,
-            column: 1,
+            column: 6,
             old_pattern: "](old.md)".to_string(),
             new_pattern: "](new.md)".to_string(),
         }];
@@ -472,7 +476,7 @@ mod tests {
 
         let replacements = vec![LinkReplacement {
             line: 3,
-            column: 11,
+            column: 16,
             old_pattern: "](old.md)".to_string(),
             new_pattern: "](new.md)".to_string(),
         }];
@@ -496,7 +500,7 @@ mod tests {
 
         let replacements = vec![LinkReplacement {
             line: 3,
-            column: 5,
+            column: 10,
             old_pattern: "](old.md)".to_string(),
             new_pattern: "](new.md)".to_string(),
         }];
@@ -543,7 +547,7 @@ mod tests {
 
         let replacements = vec![LinkReplacement {
             line: 1,
-            column: 1,
+            column: 6,
             old_pattern: "](sub/old.md)".to_string(),
             new_pattern: "](other/new.md)".to_string(),
         }];
@@ -556,15 +560,14 @@ mod tests {
 
     #[test]
     fn test_apply_replacements_only_replaces_target_link() {
-        // Verify that when two identical links exist on the same line,
-        // only the one at the specified column is replaced.
+        // Only the identical destination at the planned byte column is replaced.
         let temp_dir = TempDir::new().unwrap();
         let file_path = temp_dir.path().join("doc.md");
         write_file(file_path.to_str().unwrap(), "[A](doc.md) and [B](doc.md)");
 
         let replacements = vec![LinkReplacement {
             line: 1,
-            column: 1,
+            column: 3,
             old_pattern: "](doc.md)".to_string(),
             new_pattern: "](new.md)".to_string(),
         }];
@@ -596,19 +599,19 @@ mod tests {
         let replacements = vec![
             LinkReplacement {
                 line: 1,
-                column: 1,
+                column: 7,
                 old_pattern: "](old.md)".to_string(),
                 new_pattern: "](new.md)".to_string(),
             },
             LinkReplacement {
                 line: 3,
-                column: 1,
+                column: 7,
                 old_pattern: "](old.md)".to_string(),
                 new_pattern: "](new.md)".to_string(),
             },
             LinkReplacement {
                 line: 5,
-                column: 1,
+                column: 7,
                 old_pattern: "](old.md)".to_string(),
                 new_pattern: "](new.md)".to_string(),
             },
@@ -629,7 +632,7 @@ mod tests {
 
         let replacements = vec![LinkReplacement {
             line: 1,
-            column: 1,
+            column: 6,
             old_pattern: "](old.md)".to_string(),
             new_pattern: "](new.md)".to_string(),
         }];
@@ -639,6 +642,25 @@ mod tests {
         let content = fs::read_to_string(&file_path).unwrap();
         assert!(content.contains("](new.md)"));
         assert!(content.ends_with('\n'), "Trailing newline was lost");
+    }
+
+    #[test]
+    fn test_apply_replacements_invalid_byte_range_does_not_rewrite_another_link() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("doc.md");
+        let original = "🙂 [Link](old.md)";
+        write_file(&file_path, original);
+
+        for column in [0, 2, 5, 999] {
+            let replacement = LinkReplacement {
+                line: 1,
+                column,
+                old_pattern: "](old.md)".to_string(),
+                new_pattern: "](new.md)".to_string(),
+            };
+            assert!(apply_replacements(&file_path, &[replacement]).is_err());
+            assert_eq!(fs::read_to_string(&file_path).unwrap(), original);
+        }
     }
 
     // ============= update via relative_path + apply_replacements tests =============
@@ -654,7 +676,7 @@ mod tests {
         let new_link_path = relative_path(&ref_file, &new_target).unwrap();
         let replacements = vec![LinkReplacement {
             line: 1,
-            column: 1,
+            column: 6,
             old_pattern: "](old_target.md)".to_string(),
             new_pattern: format!("]({})", new_link_path.display()),
         }];
@@ -677,7 +699,7 @@ mod tests {
         let expected_link = new_link_path.display().to_string();
         let replacements = vec![LinkReplacement {
             line: 1,
-            column: 1,
+            column: 6,
             old_pattern: "](old.md)".to_string(),
             new_pattern: format!("]({expected_link})"),
         }];
@@ -703,7 +725,7 @@ mod tests {
         write_file(other.to_str().unwrap(), "# Other");
         write_file(target.to_str().unwrap(), "");
 
-        let reference = Reference::new(source.clone(), 1, 1, "other.md#details".to_string());
+        let reference = find_located_links(&source).unwrap().remove(0);
 
         let mut line_cache = LineCache::new();
         let result = build_link_replacement(&reference, &source, &target, &mut line_cache).unwrap();
@@ -728,7 +750,10 @@ mod tests {
         write_file(source.to_str().unwrap(), "[Broken](nonexistent.md)");
         write_file(target.to_str().unwrap(), "");
 
-        let reference = Reference::new(target.clone(), 1, 1, "nonexistent.md".to_string());
+        let reference = LocatedReference {
+            reference: Reference::new(target.clone(), 1, 1, "nonexistent.md".to_string()),
+            inline: None,
+        };
 
         // Should return Ok(None) for broken links, not Err
         let mut line_cache = LineCache::new();
@@ -754,7 +779,10 @@ mod tests {
         write_file(source.to_str().unwrap(), "[Section](#section)");
         write_file(target.to_str().unwrap(), "");
 
-        let reference = Reference::new(target.clone(), 1, 1, "#section".to_string());
+        let reference = LocatedReference {
+            reference: Reference::new(target.clone(), 1, 1, "#section".to_string()),
+            inline: None,
+        };
 
         // Pure anchor links are internal to the file and should not be rewritten
         let mut line_cache = LineCache::new();
@@ -774,7 +802,10 @@ mod tests {
         write_file(source.to_str().unwrap(), "[TOC](#table-of-contents)");
         write_file(target.to_str().unwrap(), "");
 
-        let reference = Reference::new(target.clone(), 1, 1, "#table-of-contents".to_string());
+        let reference = LocatedReference {
+            reference: Reference::new(target.clone(), 1, 1, "#table-of-contents".to_string()),
+            inline: None,
+        };
 
         let mut line_cache = LineCache::new();
         let result = build_link_replacement(&reference, &source, &target, &mut line_cache).unwrap();
@@ -794,7 +825,10 @@ mod tests {
         write_file(source.to_str().unwrap(), "[Google](https://google.com)");
         write_file(target.to_str().unwrap(), "[Google](https://google.com)");
 
-        let reference = Reference::new(target.clone(), 1, 1, "https://google.com".to_string());
+        let reference = LocatedReference {
+            reference: Reference::new(target.clone(), 1, 1, "https://google.com".to_string()),
+            inline: None,
+        };
 
         // Should return None — external URL is skipped
         let mut line_cache = LineCache::new();
