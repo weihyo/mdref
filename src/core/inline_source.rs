@@ -1,3 +1,5 @@
+use comrak::nodes::{AstNode, LineColumn, NodeValue};
+
 /// Reconstruct just the parser-reported node, with byte columns and checked
 /// UTF-8 boundaries. Newlines are normalized only in this read-only view; edits
 /// themselves remain within one original line.
@@ -141,9 +143,7 @@ fn complete_inline_end(block: &str, url: &str, title: &str) -> Option<usize> {
             continue;
         }
         let data = node.data.borrow();
-        if let comrak::nodes::NodeValue::Link(link) | comrak::nodes::NodeValue::Image(link) =
-            &data.value
-        {
+        if let NodeValue::Link(link) | NodeValue::Image(link) = &data.value {
             return (link.url == url && link.title == title).then_some(end);
         }
     }
@@ -173,14 +173,14 @@ fn inline_tail_matches(after_open: &str, tail: &str, url: &str, title: &str) -> 
         return false;
     }
     let data = link.data.borrow();
-    matches!(&data.value, comrak::nodes::NodeValue::Link(link) if link.url == url && link.title == title)
+    matches!(&data.value, NodeValue::Link(link) if link.url == url && link.title == title)
 }
 
 /// Return the complete source text of a parser-recognized inline node.
 pub(super) fn complete_inline_text(
     lines: &[&str],
     span: &comrak::nodes::Sourcepos,
-    block_end: comrak::nodes::LineColumn,
+    block_end: LineColumn,
     url: &str,
     title: &str,
 ) -> Option<String> {
@@ -195,4 +195,88 @@ pub(super) fn complete_inline_text(
             let end = complete_inline_end(&block, url, title)?;
             Some(block[..end].to_string())
         })
+}
+
+/// A read-only paragraph view without quote markers. Each line retains the
+/// byte offset of its original suffix; no source bytes are rewritten here.
+#[derive(Debug)]
+pub(super) struct QuotedSource {
+    pub(super) text: String,
+    first_line: usize,
+    prefixes: Vec<usize>,
+}
+
+impl QuotedSource {
+    pub(super) fn new<'a>(node: &'a AstNode<'a>, lines: &[&str]) -> Option<Self> {
+        let data = node.data.borrow();
+        let span = data.sourcepos;
+        if !matches!(data.value, NodeValue::Paragraph) || span.start.line == span.end.line {
+            return None;
+        }
+        let mut depth = 0;
+        for ancestor in node.ancestors().skip(1) {
+            match ancestor.data.borrow().value {
+                NodeValue::BlockQuote => depth += 1,
+                NodeValue::Document => {}
+                // List indentation and other containers need their own map.
+                _ => return None,
+            }
+        }
+        if depth == 0 {
+            return None;
+        }
+        let first_line = span.start.line.checked_sub(1)?;
+        let covered = lines.get(first_line..span.end.line)?;
+        let mut text = String::new();
+        let mut prefixes = Vec::with_capacity(covered.len());
+        for (index, line) in covered.iter().enumerate() {
+            let prefix = if index == 0 {
+                span.start.column.checked_sub(1)?
+            } else {
+                let markers = quote_prefix_len(line, depth);
+                let rest = line.get(markers..)?.trim_start_matches([' ', '\t']);
+                line.len() - rest.len()
+            };
+            let end = if index + 1 == covered.len() {
+                span.end.column
+            } else {
+                line.len()
+            };
+            if index > 0 {
+                text.push('\n');
+            }
+            text.push_str(line.get(prefix..end)?);
+            prefixes.push(prefix);
+        }
+        Some(Self {
+            text,
+            first_line,
+            prefixes,
+        })
+    }
+
+    pub(super) fn position(&self, position: LineColumn) -> Option<LineColumn> {
+        let index = position.line.checked_sub(1)?;
+        Some(LineColumn {
+            line: self.first_line.checked_add(position.line)?,
+            column: self.prefixes.get(index)?.checked_add(position.column)?,
+        })
+    }
+}
+
+fn quote_prefix_len(line: &str, depth: usize) -> usize {
+    let mut offset = 0;
+    for _ in 0..depth {
+        let rest = &line[offset..];
+        let spaces = rest.bytes().take_while(|&byte| byte == b' ').count();
+        if spaces > 3 || rest.as_bytes().get(spaces) != Some(&b'>') {
+            // Lazy continuation: missing markers are content, not a prefix.
+            break;
+        }
+        offset += spaces + 1;
+        if matches!(line.as_bytes().get(offset), Some(b' ' | b'\t')) {
+            offset += 1;
+        }
+    }
+    offset
 }

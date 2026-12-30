@@ -13,7 +13,8 @@ use rayon::prelude::*;
 
 use super::{
     inline_source::{
-        DestinationStyle, complete_inline_text, inline_destination, inline_source_text,
+        DestinationStyle, QuotedSource, complete_inline_text, inline_destination,
+        inline_source_text,
     },
     progress::ProgressReporter,
     util::{
@@ -421,6 +422,10 @@ fn collect_links<'a>(
     hidden_breaks: &mut BTreeSet<usize>,
     results: &mut Vec<LocatedReference>,
 ) {
+    if let Some(quoted) = collect_quoted_links(node, file_path, target_canonical, lines) {
+        results.extend(quoted);
+        return;
+    }
     let data = node.data.borrow();
     // Block positions are absolute again; hidden breaks only affect siblings
     // and nested inlines in the same block.
@@ -470,6 +475,62 @@ fn collect_links<'a>(
             results,
         );
     }
+}
+
+fn collect_quoted_links<'a>(
+    node: &'a AstNode<'a>,
+    file_path: &Path,
+    target_canonical: Option<&Path>,
+    lines: &[&str],
+) -> Option<Vec<LocatedReference>> {
+    let source = QuotedSource::new(node, lines)?;
+    let arena = Arena::new();
+    let root = parse_document(&arena, &source.text, &comrak::Options::default());
+    let paragraph = root.first_child()?;
+    // Removing prefixes must preserve the complete inline tree, including
+    // text, nesting, URL and title. Otherwise keep the original fail-closed
+    // path (e.g. a reference use requiring definitions outside this block).
+    if paragraph.next_sibling().is_some()
+        || !node
+            .descendants()
+            .map(|n| (n.data.borrow().value.clone(), n.children().count()))
+            .eq(paragraph
+                .descendants()
+                .map(|n| (n.data.borrow().value.clone(), n.children().count())))
+    {
+        return None;
+    }
+    let view_lines = source.text.lines().collect::<Vec<_>>();
+    let mut located = Vec::new();
+    collect_links(
+        paragraph,
+        file_path,
+        target_canonical,
+        &view_lines,
+        &vec![1; view_lines.len()],
+        &mut BTreeSet::new(),
+        &mut located,
+    );
+    for entry in &mut located {
+        let reference = &mut entry.reference;
+        let start = source.position((reference.line, reference.column).into())?;
+        reference.line = start.line;
+        reference.column = start.column;
+        if let Some(inline) = &mut entry.inline {
+            inline.span.start = source.position(inline.span.start)?;
+            inline.span.end = source.position(inline.span.end)?;
+            if let Some(destination) = &mut inline.destination {
+                destination.position = source.position(destination.position)?;
+                let start = destination.position.column.checked_sub(1)?;
+                let end = start.checked_add(destination.old_pattern.len())?;
+                let original = lines.get(destination.position.line.checked_sub(1)?)?;
+                if original.get(start..end) != Some(destination.old_pattern.as_str()) {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(located)
 }
 
 /// Check whether an AST link node corresponds to a reference-style link
