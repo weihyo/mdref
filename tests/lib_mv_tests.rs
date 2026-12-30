@@ -1927,16 +1927,17 @@ fn test_mv_to_nonexistent_path_still_works() {
 /// When `apply_replacements` fails (reference file is read-only), the transaction should
 /// roll back: the copied destination file should be removed, and the source file should
 /// remain intact.
-#[test]
+#[rstest]
 #[cfg(unix)]
-fn test_mv_rollback_on_write_failure() {
+#[case::inline("See [source](source.md) for details.")]
+#[case::blockquote("> [source](\n> source.md\n> ) [same](source.md)")]
+fn test_mv_rollback_on_write_failure(#[case] original_ref_content: &str) {
     let temp_dir = TempDir::new().unwrap();
 
     let source_file = temp_dir.path().join("source.md");
     write_file(&source_file, "# Source Content");
 
     let ref_file = temp_dir.path().join("ref.md");
-    let original_ref_content = "See [source](source.md) for details.";
     write_file(&ref_file, original_ref_content);
 
     let target_file = temp_dir.path().join("sub").join("moved.md");
@@ -3019,6 +3020,50 @@ fn test_mv_encoded_outgoing_link_resolves_after_relocation() {
     "前🙂 [one](\r\ntarget.md\r\n) [next](target.md)",
     "前🙂 [one](\r\nrenamed.md\r\n) [next](renamed.md)"
 )]
+#[case::blockquote_destination(
+    "> [one](\n> target.md\n> ) [next](target.md)",
+    "> [one](\n> renamed.md\n> ) [next](renamed.md)"
+)]
+#[case::blockquote_title(
+    "> [one](target.md \"Title\n> continued\") [next](target.md)\n> [last](target.md)",
+    "> [one](renamed.md \"Title\n> continued\") [next](renamed.md)\n> [last](renamed.md)"
+)]
+#[case::blockquote_nested_unicode_crlf(
+    "Before\r\n\r\n> > 前🙂 [双\r\n> > 行](\r\n> > <target.md#节>\r\n> > \"Title\") [next](target.md)\r\n> > [last](target.md)\r\n",
+    "Before\r\n\r\n> > 前🙂 [双\r\n> > 行](\r\n> > <renamed.md#节>\r\n> > \"Title\") [next](renamed.md)\r\n> > [last](renamed.md)\r\n"
+)]
+#[case::blockquote_lazy(
+    "> [one](\ntarget.md\n) [next](target.md)\n[last](target.md)",
+    "> [one](\nrenamed.md\n) [next](renamed.md)\n[last](renamed.md)"
+)]
+#[case::blockquote_partial_lazy(
+    "> > [one](\n> target.md\n> > ) [next](target.md)\n> [last](target.md)",
+    "> > [one](\n> renamed.md\n> > ) [next](renamed.md)\n> [last](renamed.md)"
+)]
+#[case::blockquote_spacing(
+    "  > [one](\n >   target.md\n   > ) [next](target.md)\n> [last](target.md)",
+    "  > [one](\n >   renamed.md\n   > ) [next](renamed.md)\n> [last](renamed.md)"
+)]
+#[case::blockquote_tabs(
+    ">\t[one](\n>\ttarget.md\n>\t) [next](target.md)\n>\t[last](target.md)",
+    ">\t[one](\n>\trenamed.md\n>\t) [next](renamed.md)\n>\t[last](renamed.md)"
+)]
+#[case::blockquote_nested_image(
+    "> [![image](\n> target.md\n> ) label](\n> target.md\n> ) [next](target.md)",
+    "> [![image](\n> renamed.md\n> ) label](\n> renamed.md\n> ) [next](renamed.md)"
+)]
+#[case::blockquote_code_and_title(
+    "> `[fake](target.md)` [one](\n> target.md\n> \"target.md\") [next](target.md)",
+    "> `[fake](target.md)` [one](\n> renamed.md\n> \"target.md\") [next](renamed.md)"
+)]
+#[case::blockquote_external(
+    "> [external](\n> https://example.org\n> ) [next](target.md)\n> [last](target.md)",
+    "> [external](\n> https://example.org\n> ) [next](renamed.md)\n> [last](renamed.md)"
+)]
+#[case::blockquote_multiple_paragraphs(
+    "> [one](\n> target.md\n> )\n>\n> [two](\n> target.md\n> )\n\n[outside](target.md)",
+    "> [one](\n> renamed.md\n> )\n>\n> [two](\n> renamed.md\n> )\n\n[outside](renamed.md)"
+)]
 fn test_mv_multiline_inbound_links_rewrites_destinations(
     #[case] original: &str,
     #[case] expected: &str,
@@ -3081,4 +3126,96 @@ fn test_mv_directory_multiline_links_rewrites_paths() {
         "[two\nlines](../../outside.md)"
     );
     assert!(!source.exists());
+}
+
+#[test]
+fn test_mv_blockquote_directory_rewrites_inbound_and_outgoing() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let source = root.join("docs");
+    let destination = root.join("archive/docs");
+    let inbound = root.join("index.md");
+    write_file(
+        source.join("target.md"),
+        "> [outside](\n> ../outside.md#topic\n> )",
+    );
+    write_file(root.join("outside.md"), "hello");
+    write_file(&inbound, "> [inside](\n> docs/target.md\n> )");
+
+    mv(&source, &destination, root, false, &NoopProgress).unwrap();
+    assert_eq!(
+        fs::read_to_string(&inbound).unwrap(),
+        "> [inside](\n> archive/docs/target.md\n> )"
+    );
+    assert_eq!(
+        fs::read_to_string(destination.join("target.md")).unwrap(),
+        "> [outside](\n> ../../outside.md#topic\n> )"
+    );
+    assert!(!source.exists());
+}
+
+#[rstest]
+#[case::list_container("> - [one](\n>   target.md\n>   ) [next](target.md)")]
+#[case::external_reference_definition("> [one](\n> target.md\n> ) [ref][id]\n\n[id]: target.md")]
+fn test_mv_blockquote_unmapped_source_keeps_files_unchanged(#[case] original: &str) {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let source = root.join("target.md");
+    let destination = root.join("archive/renamed.md");
+    let inbound = root.join("source.md");
+    write_file(&source, "hello");
+    write_file(&inbound, original);
+
+    for dry_run in [true, false] {
+        assert!(matches!(
+            mv(&source, &destination, root, dry_run, &NoopProgress),
+            Err(MdrefError::PathValidation { .. })
+        ));
+        assert_eq!(fs::read_to_string(&inbound).unwrap(), original);
+        assert_eq!(fs::read_to_string(&source).unwrap(), "hello");
+        assert!(!destination.parent().unwrap().exists());
+    }
+}
+
+#[test]
+fn test_mv_blockquote_preview_uses_original_byte_coordinates() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let source = root.join("target.md");
+    let destination = root.join("renamed.md");
+    let inbound = root.join("source.md");
+    let original =
+        "> > 前🙂 [one](\r\n> > target.md\r\n> > ) [next](target.md)\r\n> > [last](target.md)";
+    write_file(&source, "hello");
+    write_file(&inbound, original);
+    let references = find_links(&inbound).unwrap();
+    assert_eq!(
+        references
+            .iter()
+            .map(|r| (r.line, r.column))
+            .collect::<Vec<_>>(),
+        [(1, 13), (3, 7), (4, 5)]
+    );
+    let preview = mdref::preview_move(&source, &destination, root, &NoopProgress).unwrap();
+    assert_eq!(preview.changes.len(), 1);
+    let replacements = &preview.changes[0].replacements;
+    assert_eq!(
+        replacements
+            .iter()
+            .map(|r| (r.line, r.column, r.old_pattern.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (2, 5, "target.md"),
+            (3, 12, "](target.md)"),
+            (4, 10, "](target.md)")
+        ]
+    );
+    assert_eq!(fs::read_to_string(&inbound).unwrap(), original);
+    assert!(source.is_file());
+    assert!(!destination.exists());
+    mv(&source, &destination, root, false, &NoopProgress).unwrap();
+    assert_eq!(
+        fs::read_to_string(&inbound).unwrap(),
+        original.replace("target.md", "renamed.md")
+    );
 }
