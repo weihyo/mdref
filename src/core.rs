@@ -1,5 +1,6 @@
 /// Reference and link discovery.
 pub mod find;
+mod inline_source;
 /// Types shared by discovery and move operations.
 pub mod model;
 /// Move planning, execution and rollback.

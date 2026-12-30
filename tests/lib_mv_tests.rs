@@ -2972,3 +2972,113 @@ fn test_mv_encoded_outgoing_link_resolves_after_relocation() {
     assert_eq!(references.len(), 1);
     assert_eq!(references[0].path, destination);
 }
+
+#[rstest]
+#[case::reporter(
+    "[single](target.md)\n\n[two\nlines](target.md)\n",
+    "[single](renamed.md)\n\n[two\nlines](renamed.md)\n"
+)]
+#[case::unicode_crlf(
+    "前缀🙂 [双\r\n行](target.md#节) 与 [另一个](target.md)\r\n",
+    "前缀🙂 [双\r\n行](renamed.md#节) 与 [另一个](renamed.md)\r\n"
+)]
+#[case::destination_and_title(
+    "[two\nlines](\ntarget.md\n\"Title\")",
+    "[two\nlines](\nrenamed.md\n\"Title\")"
+)]
+#[case::angle_image(
+    "![two\nlines]( <target.md> \"Title\")",
+    "![two\nlines]( <renamed.md> \"Title\")"
+)]
+#[case::nested_and_unrelated(
+    "[![image](target.md)\nlabel](target.md) [next](target.md)\n\n`[not a link](target.md)`",
+    "[![image](renamed.md)\nlabel](renamed.md) [next](renamed.md)\n\n`[not a link](target.md)`"
+)]
+#[case::reference_definition(
+    "[two\nlines](target.md) [ref][id]\n\n[id]: target.md\n",
+    "[two\nlines](renamed.md) [ref][id]\n\n[id]: renamed.md\n"
+)]
+#[case::later_link_same_line(
+    "[one](\ntarget.md\n) [next](target.md)",
+    "[one](\nrenamed.md\n) [next](renamed.md)"
+)]
+#[case::later_link_next_line(
+    "[one](\ntarget.md\n)\n[next](target.md)",
+    "[one](\nrenamed.md\n)\n[next](renamed.md)"
+)]
+#[case::unrelated_multiline_destination(
+    "[external](\nhttps://example.org\n) [next](target.md)",
+    "[external](\nhttps://example.org\n) [next](renamed.md)"
+)]
+#[case::later_reference_definition(
+    "[one](target.md\n\"Title\") [ref][id]\n\n[id]: target.md",
+    "[one](renamed.md\n\"Title\") [ref][id]\n\n[id]: renamed.md"
+)]
+#[case::quoted_label("> [two\n> lines](target.md)", "> [two\n> lines](renamed.md)")]
+#[case::crlf_after_destination(
+    "前🙂 [one](\r\ntarget.md\r\n) [next](target.md)",
+    "前🙂 [one](\r\nrenamed.md\r\n) [next](renamed.md)"
+)]
+fn test_mv_multiline_inbound_links_rewrites_destinations(
+    #[case] original: &str,
+    #[case] expected: &str,
+) {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let source = root.join("target.md");
+    let destination = root.join("renamed.md");
+    let inbound = root.join("source.md");
+    write_file(&source, "hello\n");
+    write_file(&inbound, original);
+
+    mv(&source, &destination, root, true, &NoopProgress).unwrap();
+    assert_eq!(fs::read_to_string(&inbound).unwrap(), original);
+    assert!(source.is_file());
+    assert!(!destination.exists());
+
+    mv(&source, &destination, root, false, &NoopProgress).unwrap();
+    assert_eq!(fs::read_to_string(&inbound).unwrap(), expected);
+    assert_eq!(fs::read_to_string(&destination).unwrap(), "hello\n");
+    assert!(!source.exists());
+}
+
+#[test]
+fn test_mv_multiline_outgoing_link_preserves_destination_after_move() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let source = root.join("source.md");
+    let target = root.join("target.md");
+    let destination = root.join("archive/source.md");
+    write_file(&target, "hello");
+    write_file(&source, "[two\nlines](target.md#topic)");
+
+    mv(&source, &destination, root, false, &NoopProgress).unwrap();
+    assert_eq!(
+        fs::read_to_string(&destination).unwrap(),
+        "[two\nlines](../target.md#topic)"
+    );
+    assert!(!source.exists());
+}
+
+#[test]
+fn test_mv_directory_multiline_links_rewrites_paths() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let source = root.join("docs");
+    let destination = root.join("archive/docs");
+    let inbound = root.join("index.md");
+    write_file(source.join("target.md"), "[two\nlines](../outside.md)");
+    write_file(root.join("outside.md"), "hello");
+    write_file(&inbound, "[two\nlines](docs/target.md)");
+
+    mv(&source, &destination, root, false, &NoopProgress).unwrap();
+    assert_eq!(
+        fs::read_to_string(&inbound).unwrap(),
+        "[two\nlines](archive/docs/target.md)"
+    );
+    assert_eq!(
+        fs::read_to_string(destination.join("target.md")).unwrap(),
+        "[two\nlines](../../outside.md)"
+    );
+    assert!(!source.exists());
+}

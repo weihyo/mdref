@@ -17,7 +17,10 @@ use super::{
     },
     validate::{canonicalize_destination, resolve_destination},
 };
-use crate::{MdrefError, Reference, Result, core::pathdiff::diff_paths};
+use crate::{
+    MdrefError, Result,
+    core::{find::LocatedReference, pathdiff::diff_paths},
+};
 
 /// Detect a case-only rename within the same parent directory.
 ///
@@ -91,13 +94,14 @@ fn relative_path_preserving_filename_case(from: &Path, to: &Path) -> Result<Path
 
 /// Plan replacements for external references when the move is a case-only rename.
 pub(super) fn plan_case_only_external_replacements(
-    references: &[Reference],
+    references: &[LocatedReference],
     resolved_dest: &Path,
 ) -> Result<ReplacementPlan> {
     let mut replacements_by_file: ReplacementPlan = HashMap::new();
     let mut line_cache = LineCache::new();
 
-    for reference in references {
+    for located in references {
+        let reference = &located.reference;
         let (link_path, anchor) = split_link_and_anchor(&reference.link_text);
         let new_link_path = if is_absolute_link_path(link_path) {
             std::path::absolute(resolved_dest)?
@@ -111,7 +115,7 @@ pub(super) fn plan_case_only_external_replacements(
             .entry(reference.path.clone())
             .or_default()
             .push(build_replacement(
-                reference,
+                located,
                 &new_link_with_anchor,
                 &mut line_cache,
             )?);

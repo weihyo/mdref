@@ -25,7 +25,8 @@ use walkdir::WalkDir;
 use crate::{
     LinkType, MdrefError, Reference, Result,
     core::{
-        find::find_references,
+        find::{LocatedReference, find_located_links, find_located_references},
+        inline_source::replacement_pattern,
         model::LinkReplacement,
         progress::ProgressReporter,
         util::{
@@ -33,7 +34,6 @@ use crate::{
             strip_utf8_bom_prefix, url_decode_link,
         },
     },
-    find_links,
 };
 
 pub(super) type ReplacementPlan = HashMap<PathBuf, Vec<LinkReplacement>>;
@@ -44,19 +44,16 @@ pub(super) type LineCache = HashMap<PathBuf, Vec<String>>;
 
 /// Collect all link replacements needed for external references (other files pointing to the moved file).
 pub(super) fn plan_external_replacements(
-    references: &[Reference],
+    references: &[LocatedReference],
     resolved_dest: &Path,
 ) -> Result<ReplacementPlan> {
     let mut replacements_by_file: ReplacementPlan = HashMap::new();
     let mut line_cache = LineCache::new();
 
-    for reference in references {
-        let replacement = build_replacement_for_target(
-            reference,
-            &reference.path,
-            resolved_dest,
-            &mut line_cache,
-        )?;
+    for located in references {
+        let reference = &located.reference;
+        let replacement =
+            build_replacement_for_target(located, &reference.path, resolved_dest, &mut line_cache)?;
         replacements_by_file
             .entry(reference.path.clone())
             .or_default()
@@ -72,7 +69,7 @@ pub(super) fn plan_internal_replacements(
     source: &Path,
     resolved_dest: &Path,
 ) -> Result<Vec<LinkReplacement>> {
-    let links = find_links(scan_path)?;
+    let links = find_located_links(scan_path)?;
     let mut replacements = Vec::new();
     let mut line_cache = LineCache::new();
 
@@ -105,7 +102,8 @@ pub(super) fn plan_directory_replacements(
     let mut line_cache = LineCache::new();
 
     progress.set_message("Scanning references...");
-    for reference in find_references(source_dir, root, progress)? {
+    for located in find_located_references(source_dir, root, progress)? {
+        let reference = &located.reference;
         let (link_path_only, _) = split_link_and_anchor(&reference.link_text);
         let Some(old_target) = resolve_reference_target(&reference.path, link_path_only) else {
             continue;
@@ -116,26 +114,23 @@ pub(super) fn plan_directory_replacements(
 
         let file_after_move =
             remap_existing_path(&reference.path, source_canonical, &path_mappings)?;
-        let replacement = build_replacement_for_target(
-            &reference,
-            &file_after_move,
-            new_target,
-            &mut line_cache,
-        )?;
+        let replacement =
+            build_replacement_for_target(&located, &file_after_move, new_target, &mut line_cache)?;
 
         replacements_by_file
             .entry(file_after_move)
             .or_default()
             .push(replacement);
-        snapshot_paths.insert(reference.path);
+        snapshot_paths.insert(reference.path.clone());
     }
 
     for markdown_file in collect_markdown_files(source_dir) {
         let file_after_move =
             remap_existing_path(&markdown_file, source_canonical, &path_mappings)?;
-        let links = find_links(&markdown_file)?;
+        let links = find_located_links(&markdown_file)?;
 
-        for link in links {
+        for located in links {
+            let link = &located.reference;
             let (link_path_only, _) = split_link_and_anchor(&link.link_text);
             let Some(target_path) = resolve_reference_target(&markdown_file, link_path_only) else {
                 continue;
@@ -146,7 +141,7 @@ pub(super) fn plan_directory_replacements(
             }
 
             let replacement = build_replacement_for_target(
-                &link,
+                &located,
                 &file_after_move,
                 &target_path,
                 &mut line_cache,
@@ -237,11 +232,12 @@ fn remap_existing_path(
 }
 
 fn build_replacement_for_target(
-    reference: &Reference,
+    located: &LocatedReference,
     file_after_move: &Path,
     new_target: &Path,
     line_cache: &mut LineCache,
 ) -> Result<LinkReplacement> {
+    let reference = &located.reference;
     let (link_path, anchor) = split_link_and_anchor(&reference.link_text);
     let new_link_path = if is_absolute_link_path(link_path) {
         resolve_path(new_target)?
@@ -251,7 +247,7 @@ fn build_replacement_for_target(
 
     let new_link_with_anchor = format_link_destination(&new_link_path, anchor);
 
-    build_replacement(reference, &new_link_with_anchor, line_cache)
+    build_replacement(located, &new_link_with_anchor, line_cache)
 }
 
 // ============= Per-reference replacement construction =============
@@ -319,11 +315,12 @@ pub(super) fn format_link_destination(path: &Path, anchor: Option<&str>) -> Stri
 /// Build a `LinkReplacement` for an internal link in the moved file.
 /// Returns `None` if the link is an external URL or a broken link that cannot be resolved.
 pub(super) fn build_link_replacement(
-    r: &Reference,
+    located: &LocatedReference,
     raw_filepath: &Path,
     new_filepath: &Path,
     line_cache: &mut LineCache,
 ) -> Result<Option<LinkReplacement>> {
+    let r = &located.reference;
     // External URLs (https://, http://, etc.) are not local file paths
     // and should not be rewritten during a file move.
     if is_external_url(&r.link_text) {
@@ -391,50 +388,30 @@ pub(super) fn build_link_replacement(
     let new_link_with_anchor = format_link_destination(&new_link_path, anchor);
 
     Ok(Some(build_replacement(
-        r,
+        located,
         &new_link_with_anchor,
         line_cache,
     )?))
 }
 
 pub(super) fn build_replacement(
-    reference: &Reference,
+    located: &LocatedReference,
     new_url: &str,
     line_cache: &mut LineCache,
 ) -> Result<LinkReplacement> {
+    let reference = &located.reference;
     match reference.link_type {
         LinkType::Inline => {
-            let line = get_cached_line(&reference.path, reference.line, line_cache)?;
-            let start = reference.column.saturating_sub(1);
-            if let Some(offset) = line
-                .get(start..)
-                .and_then(|text| angle_destination_offset(text, &reference.link_text))
-            {
-                let (old_path, _) = split_link_and_anchor(&reference.link_text);
-                let (new_path, fragment) = split_link_and_anchor(new_url);
-                // Angle brackets allow literal spaces. Keep the existing spelling
-                // style and leave percent-encoded characters in the fragment alone.
-                let mut new_inner = if old_path.contains("%20") {
-                    new_path.to_string()
-                } else {
-                    new_path.replace("%20", " ")
-                };
-                if let Some(fragment) = fragment {
-                    new_inner.push('#');
-                    new_inner.push_str(fragment);
-                }
-                return Ok(LinkReplacement {
-                    line: reference.line,
-                    column: start + offset + 1,
-                    old_pattern: format!("<{}>", reference.link_text),
-                    new_pattern: format!("<{new_inner}>"),
-                });
-            }
+            let destination = located
+                .inline
+                .as_ref()
+                .and_then(|inline| inline.destination.as_ref())
+                .ok_or_else(|| inline_destination_error(reference))?;
             Ok(LinkReplacement {
-                line: reference.line,
-                column: reference.column,
-                old_pattern: format!("]({})", reference.link_text),
-                new_pattern: format!("]({new_url})"),
+                line: destination.position.line,
+                column: destination.position.column,
+                old_pattern: destination.old_pattern.clone(),
+                new_pattern: replacement_pattern(destination.style, &reference.link_text, new_url),
             })
         }
         LinkType::ReferenceDefinition => {
@@ -443,35 +420,14 @@ pub(super) fn build_replacement(
     }
 }
 
-/// Locate a single-line angle destination in the link or image at this column.
-/// Stop at this label's closing bracket so a later link cannot be mistaken for it.
-fn angle_destination_offset(text: &str, url: &str) -> Option<usize> {
-    let label = text.strip_prefix('!').unwrap_or(text);
-    let rest = label.strip_prefix('[')?;
-    let mut depth = 1;
-    let mut chars = rest.char_indices();
-    while let Some((offset, ch)) = chars.next() {
-        match ch {
-            '\\' => {
-                chars.next();
-            }
-            '[' => depth += 1,
-            ']' => {
-                depth -= 1;
-                if depth == 0 {
-                    let after_open = rest[offset + 1..].strip_prefix('(')?;
-                    let destination = after_open.trim_start_matches([' ', '\t']);
-                    destination
-                        .strip_prefix('<')?
-                        .strip_prefix(url)?
-                        .strip_prefix('>')?;
-                    return Some(text.len() - destination.len());
-                }
-            }
-            _ => {}
-        }
+fn inline_destination_error(reference: &Reference) -> MdrefError {
+    MdrefError::PathValidation {
+        path: reference.path.clone(),
+        details: format!(
+            "could not locate inline link destination '{}' at {}:{}",
+            reference.link_text, reference.line, reference.column
+        ),
     }
-    None
 }
 
 fn build_reference_definition_replacement(
@@ -502,17 +458,7 @@ fn get_cached_line<'a>(
     line_number: usize,
     line_cache: &'a mut LineCache,
 ) -> Result<&'a str> {
-    let lines = match line_cache.entry(path.to_path_buf()) {
-        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-        std::collections::hash_map::Entry::Vacant(entry) => {
-            let content = fs::read_to_string(path).map_err(|e| MdrefError::IoRead {
-                path: path.to_path_buf(),
-                source: e,
-            })?;
-            entry.insert(content.lines().map(ToString::to_string).collect())
-        }
-    };
-
+    let lines = get_cached_lines(path, line_cache)?;
     if line_number == 0 || line_number > lines.len() {
         return Err(MdrefError::InvalidLineReference {
             path: path.to_path_buf(),
@@ -522,6 +468,19 @@ fn get_cached_line<'a>(
     }
 
     Ok(lines[line_number - 1].as_str())
+}
+
+fn get_cached_lines<'a>(path: &Path, line_cache: &'a mut LineCache) -> Result<&'a [String]> {
+    Ok(match line_cache.entry(path.to_path_buf()) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            let content = fs::read_to_string(path).map_err(|e| MdrefError::IoRead {
+                path: path.to_path_buf(),
+                source: e,
+            })?;
+            entry.insert(content.lines().map(ToString::to_string).collect())
+        }
+    })
 }
 
 /// Locate the URL span inside a Markdown reference definition line.
