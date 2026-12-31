@@ -197,16 +197,17 @@ pub(super) fn complete_inline_text(
         })
 }
 
-/// A read-only paragraph view without quote markers. Each line retains the
-/// byte offset of its original suffix; no source bytes are rewritten here.
+/// A read-only paragraph view without quote markers or list indentation.
+/// Each line retains the byte offset of its original suffix; no source bytes
+/// are rewritten here.
 #[derive(Debug)]
-pub(super) struct QuotedSource {
+pub(super) struct ContainerSource {
     pub(super) text: String,
     first_line: usize,
     prefixes: Vec<usize>,
 }
 
-impl QuotedSource {
+impl ContainerSource {
     pub(super) fn new<'a>(node: &'a AstNode<'a>, lines: &[&str]) -> Option<Self> {
         let data = node.data.borrow();
         let span = data.sourcepos;
@@ -214,15 +215,16 @@ impl QuotedSource {
             return None;
         }
         let mut depth = 0;
+        let mut in_list = false;
         for ancestor in node.ancestors().skip(1) {
             match ancestor.data.borrow().value {
                 NodeValue::BlockQuote => depth += 1,
                 NodeValue::Document => {}
-                // List indentation and other containers need their own map.
+                NodeValue::List(_) | NodeValue::Item(_) => in_list = true,
                 _ => return None,
             }
         }
-        if depth == 0 {
+        if depth == 0 && !in_list {
             return None;
         }
         let first_line = span.start.line.checked_sub(1)?;
@@ -233,7 +235,7 @@ impl QuotedSource {
             let prefix = if index == 0 {
                 span.start.column.checked_sub(1)?
             } else {
-                let markers = quote_prefix_len(line, depth);
+                let markers = quote_prefix_len(line, depth, in_list);
                 let rest = line.get(markers..)?.trim_start_matches([' ', '\t']);
                 line.len() - rest.len()
             };
@@ -264,12 +266,18 @@ impl QuotedSource {
     }
 }
 
-fn quote_prefix_len(line: &str, depth: usize) -> usize {
+fn quote_prefix_len(line: &str, depth: usize, in_list: bool) -> usize {
     let mut offset = 0;
     for _ in 0..depth {
         let rest = &line[offset..];
-        let spaces = rest.bytes().take_while(|&byte| byte == b' ').count();
-        if spaces > 3 || rest.as_bytes().get(spaces) != Some(&b'>') {
+        // List padding can precede or separate quote markers, and tabs need
+        // not correspond to one display column. Keep byte offsets here; the
+        // caller validates the entire reconstructed inline tree before use.
+        let spaces = rest
+            .bytes()
+            .take_while(|&byte| byte == b' ' || (in_list && byte == b'\t'))
+            .count();
+        if (!in_list && spaces > 3) || rest.as_bytes().get(spaces) != Some(&b'>') {
             // Lazy continuation: missing markers are content, not a prefix.
             break;
         }
