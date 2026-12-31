@@ -434,7 +434,7 @@ mod tests {
         *,
     };
     use crate::{
-        MdrefError, Reference,
+        MdrefError, NoopProgress, Reference,
         core::{
             find::{LocatedReference, find_located_links},
             model::LinkReplacement,
@@ -510,6 +510,40 @@ mod tests {
         let content = fs::read_to_string(&file_path).unwrap();
         assert_eq!(content, "# Title\r\n\r\nSee [Link](new.md)\r\n");
         assert!(!content.contains('\n') || content.contains("\r\n"));
+    }
+
+    #[test]
+    fn test_execute_with_rollback_restores_applied_list_edits_after_stale_range() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        let source = root.join("source.md");
+        let destination = root.join("moved.md");
+        let inbound = root.join("refs.md");
+        let original = "-\t> 前🙂 [one](\r\n\t>\tsource.md\r\n\t>\t) [same](source.md)";
+        write_file(&source, "source bytes\r\n");
+        write_file(&inbound, original);
+        let preview = preview_move(&source, &destination, root, &NoopProgress).unwrap();
+        let replacements = &preview.changes[0].replacements;
+        assert_eq!(replacements.len(), 2);
+
+        let mut transaction = MoveTransaction::new(source.clone(), destination.clone());
+        transaction.snapshot_file(&inbound).unwrap();
+        fs::rename(&source, &destination).unwrap();
+        transaction.mark_renamed();
+        let result = execute_with_rollback(&transaction, || {
+            apply_replacements(&inbound, replacements)?;
+            assert_eq!(
+                fs::read_to_string(&inbound).unwrap(),
+                original.replace("source.md", "moved.md")
+            );
+            // Reusing the now-stale plan must fail, even though its other
+            // occurrences and original byte offsets are still in range.
+            apply_replacements(&inbound, replacements)
+        });
+        assert!(matches!(result, Err(MdrefError::PathValidation { .. })));
+        assert_eq!(fs::read_to_string(&inbound).unwrap(), original);
+        assert_eq!(fs::read_to_string(&source).unwrap(), "source bytes\r\n");
+        assert!(!destination.exists());
     }
 
     #[test]

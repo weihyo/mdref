@@ -1931,6 +1931,7 @@ fn test_mv_to_nonexistent_path_still_works() {
 #[cfg(unix)]
 #[case::inline("See [source](source.md) for details.")]
 #[case::blockquote("> [source](\n> source.md\n> ) [same](source.md)")]
+#[case::list("-\t> [source](\r\n\t>\tsource.md\r\n\t>\t) [same](source.md)")]
 fn test_mv_rollback_on_write_failure(#[case] original_ref_content: &str) {
     let temp_dir = TempDir::new().unwrap();
 
@@ -3064,6 +3065,78 @@ fn test_mv_encoded_outgoing_link_resolves_after_relocation() {
     "> [one](\n> target.md\n> )\n>\n> [two](\n> target.md\n> )\n\n[outside](target.md)",
     "> [one](\n> renamed.md\n> )\n>\n> [two](\n> renamed.md\n> )\n\n[outside](renamed.md)"
 )]
+#[case::list_unordered(
+    "- [one](\n  target.md\n  ) [next](target.md)",
+    "- [one](\n  renamed.md\n  ) [next](renamed.md)"
+)]
+#[case::list_ordered(
+    "12. [one](\n    target.md\n    ) [next](target.md)",
+    "12. [one](\n    renamed.md\n    ) [next](renamed.md)"
+)]
+#[case::list_nested(
+    "- outer\n  12. [one](\n      target.md\n      ) [next](target.md)",
+    "- outer\n  12. [one](\n      renamed.md\n      ) [next](renamed.md)"
+)]
+#[case::list_quote_list(
+    "> - [one](\n>   target.md\n>   ) [next](target.md)",
+    "> - [one](\n>   renamed.md\n>   ) [next](renamed.md)"
+)]
+#[case::list_list_quote(
+    "12. > [one](\n    > target.md\n    > ) [next](target.md)",
+    "12. > [one](\n    > renamed.md\n    > ) [next](renamed.md)"
+)]
+#[case::list_mixed(
+    "> 12. > - 前🙂 [双\r\n>     >   行](\r\n>     >   <target.md#节>\r\n>     >   \"Title\") [next](target.md)\r\n",
+    "> 12. > - 前🙂 [双\r\n>     >   行](\r\n>     >   <renamed.md#节>\r\n>     >   \"Title\") [next](renamed.md)\r\n"
+)]
+#[case::list_tabs(
+    "-\t> [one](\n\t>\ttarget.md\n\t>\t) [next](target.md)",
+    "-\t> [one](\n\t>\trenamed.md\n\t>\t) [next](renamed.md)"
+)]
+#[case::list_lazy(
+    "- [one](\ntarget.md\n) [next](target.md)\n[last](target.md)",
+    "- [one](\nrenamed.md\n) [next](renamed.md)\n[last](renamed.md)"
+)]
+#[case::list_partial_lazy(
+    "> 12. > [one](\n> target.md\n> ) [next](target.md)",
+    "> 12. > [one](\n> renamed.md\n> ) [next](renamed.md)"
+)]
+#[case::list_title(
+    "- [one](target.md \"Title\n  continued\") [next](target.md)\n  [last](target.md)",
+    "- [one](renamed.md \"Title\n  continued\") [next](renamed.md)\n  [last](renamed.md)"
+)]
+#[case::list_nested_image(
+    "- [![image](\n  target.md\n  ) label](\n  target.md\n  ) [next](target.md)",
+    "- [![image](\n  renamed.md\n  ) label](\n  renamed.md\n  ) [next](renamed.md)"
+)]
+#[case::list_siblings(
+    "- [one](\n  target.md\n  )\n- [two](\n  target.md\n  )\n\n  [three](\n  target.md\n  )",
+    "- [one](\n  renamed.md\n  )\n- [two](\n  renamed.md\n  )\n\n  [three](\n  renamed.md\n  )"
+)]
+#[case::list_literal_markers(
+    "- [one](\n  target.md\n  \"- 12. > title\") [next](target.md)",
+    "- [one](\n  renamed.md\n  \"- 12. > title\") [next](renamed.md)"
+)]
+#[case::list_unrelated(
+    "- `[fake](target.md)` [external](\n  https://example.org\n  ) [one](\n  target.md\n  \"target.md\")",
+    "- `[fake](target.md)` [external](\n  https://example.org\n  ) [one](\n  renamed.md\n  \"target.md\")"
+)]
+#[case::list_reference_fallback(
+    "- [one](\n  target.md\n  ) [ref][id]\n\n[id]: target.md",
+    "- [one](\n  renamed.md\n  ) [ref][id]\n\n[id]: renamed.md"
+)]
+#[case::list_definition_in_title(
+    "- [one](\r\n  target.md\r\n  \"前🙂\r\n  [id]: target.md\r\n  title\") [next](target.md)",
+    "- [one](\r\n  renamed.md\r\n  \"前🙂\r\n  [id]: target.md\r\n  title\") [next](renamed.md)"
+)]
+#[case::list_definition_in_code(
+    "1. [one](\n   target.md\n   ) `sample\n   [id]: target.md\n   end` [next](target.md)",
+    "1. [one](\n   renamed.md\n   ) `sample\n   [id]: target.md\n   end` [next](renamed.md)"
+)]
+#[case::list_definition_after_text(
+    "- [one](\n  target.md\n  ) [next](target.md)\n  [fake]: target.md\n\n  [real]: target.md\n  [second]: target.md\n  Body",
+    "- [one](\n  renamed.md\n  ) [next](renamed.md)\n  [fake]: target.md\n\n  [real]: renamed.md\n  [second]: renamed.md\n  Body"
+)]
 fn test_mv_multiline_inbound_links_rewrites_destinations(
     #[case] original: &str,
     #[case] expected: &str,
@@ -3128,8 +3201,14 @@ fn test_mv_directory_multiline_links_rewrites_paths() {
     assert!(!source.exists());
 }
 
-#[test]
-fn test_mv_blockquote_directory_rewrites_inbound_and_outgoing() {
+#[rstest]
+#[case::blockquote("> ", "> ")]
+#[case::list("12. ", "    ")]
+#[case::mixed("> 12. > - ", ">     >   ")]
+fn test_mv_container_directory_rewrites_inbound_and_outgoing(
+    #[case] first: &str,
+    #[case] rest: &str,
+) {
     let temp = TempDir::new().unwrap();
     let root = temp.path();
     let source = root.join("docs");
@@ -3137,27 +3216,35 @@ fn test_mv_blockquote_directory_rewrites_inbound_and_outgoing() {
     let inbound = root.join("index.md");
     write_file(
         source.join("target.md"),
-        "> [outside](\n> ../outside.md#topic\n> )",
+        &format!("{first}[outside](\n{rest}../outside.md#topic\n{rest})"),
     );
     write_file(root.join("outside.md"), "hello");
-    write_file(&inbound, "> [inside](\n> docs/target.md\n> )");
+    write_file(
+        &inbound,
+        &format!("{first}[inside](\n{rest}docs/target.md\n{rest})"),
+    );
 
     mv(&source, &destination, root, false, &NoopProgress).unwrap();
     assert_eq!(
         fs::read_to_string(&inbound).unwrap(),
-        "> [inside](\n> archive/docs/target.md\n> )"
+        format!("{first}[inside](\n{rest}archive/docs/target.md\n{rest})")
     );
     assert_eq!(
         fs::read_to_string(destination.join("target.md")).unwrap(),
-        "> [outside](\n> ../../outside.md#topic\n> )"
+        format!("{first}[outside](\n{rest}../../outside.md#topic\n{rest})")
     );
     assert!(!source.exists());
 }
 
 #[rstest]
-#[case::list_container("> - [one](\n>   target.md\n>   ) [next](target.md)")]
 #[case::external_reference_definition("> [one](\n> target.md\n> ) [ref][id]\n\n[id]: target.md")]
-fn test_mv_blockquote_unmapped_source_keeps_files_unchanged(#[case] original: &str) {
+#[case::list_external_definition(
+    "- [one](\n  target.md\n  ) [next](target.md) [ref][id]\n\n[id]: target.md"
+)]
+#[case::mixed_external_definition(
+    "> 12. > [one](\n>     > target.md\n>     > ) [ref][id]\n\n[id]: target.md"
+)]
+fn test_mv_container_unmapped_source_keeps_files_unchanged(#[case] original: &str) {
     let temp = TempDir::new().unwrap();
     let root = temp.path();
     let source = root.join("target.md");
@@ -3177,15 +3264,27 @@ fn test_mv_blockquote_unmapped_source_keeps_files_unchanged(#[case] original: &s
     }
 }
 
-#[test]
-fn test_mv_blockquote_preview_uses_original_byte_coordinates() {
+#[rstest]
+#[case::blockquote(
+    "> > 前🙂 [one](\r\n> > target.md\r\n> > ) [next](target.md)\r\n> > [last](target.md)",
+    [(1, 13), (3, 7), (4, 5)],
+    [(2, 5, "target.md"), (3, 12, "](target.md)"), (4, 10, "](target.md)")]
+)]
+#[case::list_tabs(
+    "-\t> 前🙂 [one](\r\n\t>\ttarget.md\r\n\t>\t) [next](target.md)\r\n\t>\t[last](target.md)",
+    [(1, 13), (3, 6), (4, 4)],
+    [(2, 4, "target.md"), (3, 11, "](target.md)"), (4, 9, "](target.md)")]
+)]
+fn test_mv_container_preview_uses_original_byte_coordinates(
+    #[case] original: &str,
+    #[case] positions: [(usize, usize); 3],
+    #[case] patterns: [(usize, usize, &str); 3],
+) {
     let temp = TempDir::new().unwrap();
     let root = temp.path();
     let source = root.join("target.md");
     let destination = root.join("renamed.md");
     let inbound = root.join("source.md");
-    let original =
-        "> > 前🙂 [one](\r\n> > target.md\r\n> > ) [next](target.md)\r\n> > [last](target.md)";
     write_file(&source, "hello");
     write_file(&inbound, original);
     let references = find_links(&inbound).unwrap();
@@ -3194,7 +3293,7 @@ fn test_mv_blockquote_preview_uses_original_byte_coordinates() {
             .iter()
             .map(|r| (r.line, r.column))
             .collect::<Vec<_>>(),
-        [(1, 13), (3, 7), (4, 5)]
+        positions
     );
     let preview = mdref::preview_move(&source, &destination, root, &NoopProgress).unwrap();
     assert_eq!(preview.changes.len(), 1);
@@ -3204,11 +3303,7 @@ fn test_mv_blockquote_preview_uses_original_byte_coordinates() {
             .iter()
             .map(|r| (r.line, r.column, r.old_pattern.as_str()))
             .collect::<Vec<_>>(),
-        [
-            (2, 5, "target.md"),
-            (3, 12, "](target.md)"),
-            (4, 10, "](target.md)")
-        ]
+        patterns
     );
     assert_eq!(fs::read_to_string(&inbound).unwrap(), original);
     assert!(source.is_file());

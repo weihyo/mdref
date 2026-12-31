@@ -13,7 +13,7 @@ use rayon::prelude::*;
 
 use super::{
     inline_source::{
-        DestinationStyle, QuotedSource, complete_inline_text, inline_destination,
+        ContainerSource, DestinationStyle, complete_inline_text, inline_destination,
         inline_source_text,
     },
     progress::ProgressReporter,
@@ -51,7 +51,6 @@ pub(super) struct DestinationLocation {
 fn physical_position(
     position: LineColumn,
     lines: &[&str],
-    line_breaks: &[usize],
     hidden_breaks: &BTreeSet<usize>,
 ) -> Option<LineColumn> {
     let mut line = position.line;
@@ -70,7 +69,7 @@ fn physical_position(
         if !hidden_breaks.contains(&line) {
             return None;
         }
-        column = column.checked_sub(text.len() + line_breaks.get(line - 1)?)?;
+        column = column.checked_sub(text.len() + 1)?;
         line += 1;
     }
 }
@@ -81,7 +80,6 @@ fn inline_source<'a>(
     url: &str,
     title: &str,
     lines: &[&str],
-    line_breaks: &[usize],
     hidden_breaks: &mut BTreeSet<usize>,
 ) -> Option<InlineSource> {
     let block_end = node
@@ -92,8 +90,8 @@ fn inline_source<'a>(
         })
         .unwrap_or(span.end);
 
-    let start = physical_position(span.start, lines, line_breaks, hidden_breaks)?;
-    let end = physical_position(span.end, lines, line_breaks, hidden_breaks).unwrap_or(start);
+    let start = physical_position(span.start, lines, hidden_breaks)?;
+    let end = physical_position(span.end, lines, hidden_breaks).unwrap_or(start);
     let mut span = Sourcepos { start, end };
 
     let location = if !is_reference_style_link_in_lines(lines, &span)
@@ -252,13 +250,20 @@ fn process_located_md_file(
     file_path: &Path,
     target_canonical: Option<&Path>,
 ) -> Vec<LocatedReference> {
+    // Use the same line endings for Comrak and the reconstructed inline
+    // text, including inside titles. Edits still address original line bytes.
+    let normalized = content
+        .contains("\r\n")
+        .then(|| content.replace("\r\n", "\n"));
+    let content = normalized.as_deref().unwrap_or(content);
     let arena = Arena::new();
     let root = parse_document(&arena, content, &comrak::Options::default());
-    let ignored_lines = collect_ignored_reference_definition_lines(root);
+    let lines = content.lines().collect::<Vec<_>>();
+    let ignored_lines = collect_ignored_reference_definition_lines(root, &lines);
 
     // Step 1: Collect link reference definitions from raw text.
     // These are not represented as AST nodes by comrak, so we scan raw text
-    // but skip source ranges that comrak identified as code blocks.
+    // but skip code blocks and definition-like text inside paragraphs.
     let ref_defs = parse_link_reference_definitions(content, &ignored_lines);
 
     // Step 2: Collect inline links from the AST, skipping those that are
@@ -266,23 +271,11 @@ fn process_located_md_file(
     // We detect reference-style links by checking if the source text at the
     // node's position contains the `](` pattern (inline) vs `][` pattern (reference).
     let mut results = Vec::new();
-    let lines = content.lines().collect::<Vec<_>>();
-    let line_breaks = content
-        .split_inclusive('\n')
-        .map(|line| {
-            if line.ends_with("\r\n") {
-                2
-            } else {
-                usize::from(line.ends_with('\n'))
-            }
-        })
-        .collect::<Vec<_>>();
     collect_links(
         root,
         file_path,
         target_canonical,
         &lines,
-        &line_breaks,
         &mut BTreeSet::new(),
         &mut results,
     );
@@ -384,27 +377,52 @@ fn parse_link_reference_definitions(
     definitions
 }
 
-fn collect_ignored_reference_definition_lines<'a>(root: &'a AstNode<'a>) -> HashSet<usize> {
-    let mut ignored_lines = HashSet::new();
-    collect_code_block_lines(root, &mut ignored_lines);
-    ignored_lines
-}
-
-fn collect_code_block_lines<'a>(node: &'a AstNode<'a>, ignored_lines: &mut HashSet<usize>) {
-    let data = node.data.borrow();
-    let sourcepos = data.sourcepos;
-    let is_code_block = matches!(data.value, NodeValue::CodeBlock(_));
-    drop(data);
-
-    if is_code_block && sourcepos.start.line > 0 && sourcepos.end.line >= sourcepos.start.line {
-        for line in sourcepos.start.line..=sourcepos.end.line {
-            ignored_lines.insert(line);
+fn collect_ignored_reference_definition_lines<'a>(
+    root: &'a AstNode<'a>,
+    lines: &[&str],
+) -> HashSet<usize> {
+    let mut ignored = HashSet::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let span = data.sourcepos;
+        match data.value {
+            NodeValue::CodeBlock(_) => ignored.extend(span.start.line..=span.end.line),
+            NodeValue::Paragraph if span.start.line < span.end.line => {
+                if let Some(first) = first_literal_definition(lines, span) {
+                    ignored.extend(first..=span.end.line);
+                }
+            }
+            _ => {}
         }
     }
+    ignored
+}
 
-    for child in node.children() {
-        collect_code_block_lines(child, ignored_lines);
+// Comrak keeps leading definitions in the paragraph's source span even
+// after consuming them. A continuation like "[id]: url" is literal once
+// any paragraph text precedes it, including inside a title or code span.
+fn first_literal_definition(lines: &[&str], span: Sourcepos) -> Option<usize> {
+    let mut start = span.start;
+    for previous in span.start.line..span.end.line {
+        let line = lines.get(previous)?;
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with('[') || !trimmed.contains("]:") {
+            continue;
+        }
+        let end = (previous, lines.get(previous.checked_sub(1)?)?.len()).into();
+        let prefix = inline_source_text(lines, &Sourcepos { start, end })?;
+        if !prefix.starts_with('[')
+            || parse_document(&Arena::new(), &prefix, &comrak::Options::default())
+                .first_child()
+                .is_some()
+        {
+            return Some(previous + 1);
+        }
+        // A prefix containing only definitions produced no visible blocks.
+        // Start at this candidate to avoid reparsing the same prefix.
+        start = (previous + 1, line.len() - trimmed.len() + 1).into();
     }
+    None
 }
 
 /// Recursively collect links from the AST.
@@ -418,12 +436,11 @@ fn collect_links<'a>(
     file_path: &Path,
     target_canonical: Option<&Path>,
     lines: &[&str],
-    line_breaks: &[usize],
     hidden_breaks: &mut BTreeSet<usize>,
     results: &mut Vec<LocatedReference>,
 ) {
-    if let Some(quoted) = collect_quoted_links(node, file_path, target_canonical, lines) {
-        results.extend(quoted);
+    if let Some(links) = collect_container_links(node, file_path, target_canonical, lines) {
+        results.extend(links);
         return;
     }
     let data = node.data.borrow();
@@ -444,7 +461,6 @@ fn collect_links<'a>(
             url,
             &destination.title,
             lines,
-            line_breaks,
             hidden_breaks,
         );
         let span = inline.as_ref().map_or(data.sourcepos, |source| source.span);
@@ -470,20 +486,19 @@ fn collect_links<'a>(
             file_path,
             target_canonical,
             lines,
-            line_breaks,
             hidden_breaks,
             results,
         );
     }
 }
 
-fn collect_quoted_links<'a>(
+fn collect_container_links<'a>(
     node: &'a AstNode<'a>,
     file_path: &Path,
     target_canonical: Option<&Path>,
     lines: &[&str],
 ) -> Option<Vec<LocatedReference>> {
-    let source = QuotedSource::new(node, lines)?;
+    let source = ContainerSource::new(node, lines)?;
     let arena = Arena::new();
     let root = parse_document(&arena, &source.text, &comrak::Options::default());
     let paragraph = root.first_child()?;
@@ -507,7 +522,6 @@ fn collect_quoted_links<'a>(
         file_path,
         target_canonical,
         &view_lines,
-        &vec![1; view_lines.len()],
         &mut BTreeSet::new(),
         &mut located,
     );
@@ -673,6 +687,52 @@ mod tests {
             end: end.into(),
         };
         assert!(!is_reference_style_link("é[ref]\n🙂[ref]", &sourcepos));
+    }
+
+    #[rstest]
+    #[case::label("- [other](\n  target.md\n  \"Title\") `code` *tail*")]
+    #[case::title("- [one](\n  target.md\n  \"Other\") `code` *tail*")]
+    #[case::code("- [one](\n  target.md\n  \"Title\") `other` *tail*")]
+    #[case::nesting("- [one](\n  target.md\n  \"Title\") `code` **tail**")]
+    fn test_collect_container_links_changed_inline_tree_is_rejected(#[case] changed: &str) {
+        let original = "- [one](\n  target.md\n  \"Title\") `code` *tail*";
+        let arena = Arena::new();
+        let root = parse_document(&arena, original, &comrak::Options::default());
+        let paragraph = root
+            .descendants()
+            .find(|node| matches!(node.data.borrow().value, NodeValue::Paragraph))
+            .unwrap();
+        let lines = original.lines().collect::<Vec<_>>();
+        assert!(collect_container_links(paragraph, Path::new("source.md"), None, &lines).is_some());
+        let changed_lines = changed.lines().collect::<Vec<_>>();
+        assert!(ContainerSource::new(paragraph, &changed_lines).is_some());
+        assert!(
+            collect_container_links(paragraph, Path::new("source.md"), None, &changed_lines)
+                .is_none()
+        );
+    }
+
+    #[rstest]
+    #[case::zero_start((0, 1), (2, 8))]
+    #[case::start_inside_utf8((1, 4), (2, 8))]
+    #[case::end_inside_utf8((1, 3), (2, 3))]
+    #[case::missing_end((1, 3), (3, 8))]
+    fn test_container_source_invalid_byte_span_is_rejected(
+        #[case] start: (usize, usize),
+        #[case] end: (usize, usize),
+    ) {
+        let original = "- 前🙂 [one](\n  目标.md)";
+        let arena = Arena::new();
+        let root = parse_document(&arena, original, &comrak::Options::default());
+        let paragraph = root
+            .descendants()
+            .find(|node| matches!(node.data.borrow().value, NodeValue::Paragraph))
+            .unwrap();
+        paragraph.data.borrow_mut().sourcepos = Sourcepos {
+            start: start.into(),
+            end: end.into(),
+        };
+        assert!(ContainerSource::new(paragraph, &original.lines().collect::<Vec<_>>()).is_none());
     }
 
     // ============= resolve_link tests =============
