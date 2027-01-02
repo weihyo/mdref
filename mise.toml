@@ -1,0 +1,71 @@
+# rustup reads the pinned channel and components from rust-toolchain.toml.
+[tasks.setup]
+run = "rustup show active-toolchain"
+
+[tasks.build]
+shell = "bash -euo pipefail -c"
+run = '"${CARGO:-cargo}" build --locked'
+
+[tasks.fmt]
+shell = "bash -euo pipefail -c"
+run = '"${CARGO:-cargo}" fmt --all'
+
+[tasks."fmt:check"]
+shell = "bash -euo pipefail -c"
+run = '"${CARGO:-cargo}" fmt --all -- --check'
+
+[tasks.lint]
+shell = "bash -euo pipefail -c"
+run = '''
+"${CARGO:-cargo}" clippy --locked --all-targets --all-features -- -D warnings
+if [[ "${RUNNER_OS:-$(uname -s)}" == Linux ]]; then
+  "${CARGO:-cargo}" test --locked --benches --no-run
+fi
+'''
+
+[tasks.doc]
+shell = "bash -euo pipefail -c"
+env.RUSTDOCFLAGS = "-D warnings"
+run = '"${CARGO:-cargo}" doc --locked --no-deps'
+
+[tasks.check]
+run = [{ task = "fmt:check" }, { task = "lint" }, { task = "doc" }]
+
+[tasks.test]
+shell = "bash -euo pipefail -c"
+run = '''
+"${CARGO:-cargo}" test --locked --all-features --no-fail-fast
+case "${RUNNER_OS:-$(uname -s)}" in
+  Windows|MINGW*|MSYS*|CYGWIN*)
+    "${CARGO:-cargo}" test --locked --all-features --lib windows_directory_move -- --include-ignored
+    ;;
+  Linux) python3 -B -m unittest discover -s scripts ;;
+esac
+'''
+
+[tasks.verify]
+run = [{ task = "check" }, { task = "test" }]
+
+[tasks.bench]
+run = "cargo bench --locked"
+
+[tasks."release:plan"]
+run = "python -B scripts/plan_release.py"
+
+[tasks."build:release"]
+shell = "bash -euo pipefail -c"
+run = '''
+if [[ -z "${RELEASE_TARGET:-}" ]]; then
+  "${CARGO:-cargo}" build --locked --release
+else
+  rustup target add "$RELEASE_TARGET"
+  CARGO_PROFILE_RELEASE_LTO=fat "${CARGO:-cargo}" build --locked --release \
+    --target "$RELEASE_TARGET" --target-dir target --package mdref --bin mdref
+fi
+'''
+
+[tasks."release:package"]
+run = "python -B scripts/release_archive.py"
+
+[tasks."release:verify"]
+run = "python -B scripts/release_archive.py --verify"
