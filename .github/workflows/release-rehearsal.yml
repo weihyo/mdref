@@ -1,0 +1,68 @@
+name: Rehearse release
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release*.yml
+      - mise.toml
+      - scripts/plan_release.py
+      - scripts/release_archive.py
+      - scripts/stage_release.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearse-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: version
+        shell: python -I {0}
+        run: |
+          import os
+          import tomllib
+
+          with open("Cargo.toml", "rb") as source:
+              version = tomllib.load(source)["package"]["version"]
+          if not version.isprintable():
+              raise ValueError("Invalid package version")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"tag=v{version}", file=output)
+
+  build:
+    needs: version
+    uses: weihyo/workflows/.github/workflows/mise-release.yml@8cb0ca7fcefb1acb36f0dd96f60122535d7a8bde
+    with:
+      version: ${{ needs.version.outputs.tag }}
+      setup: true
+
+  verify:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: bundle
+          merge-multiple: true
+      - name: Stage and check the exact files that would be signed
+        env:
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest-sha256 }}
+          RELEASE_VERSION: ${{ needs.version.outputs.tag }}
+        run: |
+          python3 -B scripts/stage_release.py
+          cd dist
+          sha256sum -c SHA256SUMS.txt

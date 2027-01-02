@@ -17,6 +17,7 @@ env:
 
 jobs:
   verify:
+    if: '!github.event.deleted'
     permissions:
       contents: read
       actions: read
@@ -26,19 +27,10 @@ jobs:
     needs: verify
     permissions:
       contents: read
-    uses: weihyo/workflows/.github/workflows/rust-build.yml@v2
+    uses: weihyo/workflows/.github/workflows/mise-release.yml@8cb0ca7fcefb1acb36f0dd96f60122535d7a8bde
     with:
-      package: mdref
-      binary: mdref
-      tag: ${{ github.ref_name }}
-      fat-lto: true
-      targets: >-
-        [
-          {"os":"${{ needs.verify.outputs.macos-runner }}","target":"aarch64-apple-darwin"},
-          {"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"},
-          {"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu"},
-          {"os":"${{ needs.verify.outputs.windows-runner }}","target":"x86_64-pc-windows-msvc"}
-        ]
+      version: ${{ github.ref_name }}
+      setup: true
 
   release:
     name: GitHub Release & Packslip
@@ -54,53 +46,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download built binaries
+      - name: Download verified archives
         uses: actions/download-artifact@v8
         with:
-          pattern: bin-*
-          path: binaries
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: bundle
           merge-multiple: true
 
-      - name: Package archives and checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          export LC_ALL=C
-          umask 022
-          mkdir -p dist
-
-          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-            PKG_DIR="mdref-${target}"
-            mkdir -p "dist/${PKG_DIR}"
-            cp "binaries/${target}/mdref" "dist/${PKG_DIR}/mdref"
-            chmod +x "dist/${PKG_DIR}/mdref"
-            cp README.md LICENSE "dist/${PKG_DIR}/"
-            python3 - "dist/${PKG_DIR}" <<'PY'
-          import sys
-          import tarfile
-          from pathlib import Path
-
-          def normalize(entry):
-              entry.mtime = entry.uid = entry.gid = 0
-              entry.uname = entry.gname = ""
-              return entry
-
-          directory = Path(sys.argv[1])
-          with tarfile.open(f"{directory}.tar.xz", "w:xz", format=tarfile.GNU_FORMAT) as archive:
-              archive.add(directory, arcname=directory.name, filter=normalize)
-          PY
-            rm -rf "dist/${PKG_DIR}"
-          done
-
-          PKG_DIR="mdref-x86_64-pc-windows-msvc"
-          mkdir -p "dist/${PKG_DIR}"
-          cp "binaries/x86_64-pc-windows-msvc/mdref.exe" "dist/${PKG_DIR}/mdref.exe"
-          cp README.md LICENSE "dist/${PKG_DIR}/"
-          (cd dist && export TZ=UTC && find "${PKG_DIR}" -exec touch -t 198001010000 {} + &&
-            find "${PKG_DIR}" -print | sort | zip -Xq "${PKG_DIR}.zip" -@)
-          rm -rf "dist/${PKG_DIR}"
-
-          (cd dist && sha256sum mdref-*.tar.xz mdref-*.zip > SHA256SUMS.txt)
+      - name: Check the manifest and stage archives and checksums
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest-sha256 }}
+        run: python3 -B scripts/stage_release.py
 
       - name: Locate release or create draft
         env:

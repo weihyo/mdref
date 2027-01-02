@@ -8,7 +8,7 @@ Prepare releases on a task branch and merge them through a PR before tagging `ma
 
 1. Review `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) against the previous release tag so all user-visible changes are present and follow [the changelog rules](./.agents/skills/contribute/references/changelog.md).
 2. Update `[package].version` in [Cargo.toml](./Cargo.toml) to the bare SemVer version (e.g. `1.2.3` or `1.2.3-rc.1`), refresh [Cargo.lock](./Cargo.lock) offline with `cargo update --offline --package mdref`, and promote `## Unreleased` in [CHANGELOG.md](./CHANGELOG.md) into `## [<version>] - <date>` (keeping `## Unreleased` at the top).
-3. Run `make check`, `make test`, and `hk check --all` (and optionally `./scripts/record_build_size.sh` and `./scripts/bench.sh quick`).
+3. Run `mise run verify` and `hk check --all` (and optionally `./scripts/record_build_size.sh` and `./scripts/bench.sh quick`).
 4. Commit as `Release v<version>`, open a PR, and rebase-merge after the required CI checks pass.
 5. Once `main` CI succeeds on the merged commit, create and push an annotated `v<version>` tag on that merged commit. Git tags use a lowercase `v` (e.g. `v1.2.3` or `v1.2.3-rc.1`), while Cargo, crates.io, and changelog headings use the bare version.
 
@@ -22,11 +22,28 @@ The tagged [release workflow](./.github/workflows/release.yml) verifies full 3-O
 
 ## Repository checks
 
+Install [mise](https://mise.jdx.dev/) (CI uses 2027.1.0), rustup and Bash (Git Bash on Windows). Linux tests and release packaging also need Python 3.11 or later. Review and trust the project configuration with `mise trust`, then run `mise run setup` to activate the toolchain pinned in `rust-toolchain.toml`. Run `mise tasks` to list tasks. Native Cargo commands remain available.
+
 Install uv, then run `./scripts/init.sh` to install the development tools and the hk pre-commit hook. If this checkout still has a prek hook, run `prek uninstall --hook-type pre-commit` before setup. With hk and uv already installed, `hk install` is sufficient.
 
 Run `hk check --all` for read-only file checks. If the hook fixes a file, review and stage the fix before retrying the commit. The Rust checks and tests below remain separate.
 
-[CI](.github/workflows/ci.yml) uses `weihyo/workflows` `@v2`: it always runs Actions lint and all Linux checks first. Non-platform PRs classified as `fast` and lockfile-free pushes to `main` stop after Linux; code PRs, lockfile updates on `main`, manual dispatches and weekly schedules run macOS and Windows after Linux succeeds. A cancelled or skipped job does not count as a pass.
+[CI](.github/workflows/ci.yml) calls the pinned shared mise workflow. Actions lint runs once. Linux runs `check` and `test` before a full plan continues on macOS and Windows. Code PRs, changes to mise inputs, `Cargo.lock` or `rust-toolchain.toml`, manual dispatches and weekly schedules get full coverage. Eligible documentation PRs and other pushes to `main` stop after Linux. The required check is `CI`.
+
+[Release rehearsals](.github/workflows/release-rehearsal.yml) run on PRs changing the release workflows, tasks or packaging scripts. The same read-only workflow builds four archives with fat LTO. The consumer checks the manifest digest, revision, version, archive set and each file digest before preparing `SHA256SUMS.txt`. Only the tag workflow can sign and publish.
+
+To rehearse one native target locally, run the following from the repository root with `python` on PATH. Use a target listed in the resulting plan.
+
+```bash
+export RELEASE_DIR="$(mktemp -d)"
+export RELEASE_PLAN="$(mktemp)"
+export RELEASE_VERSION="v$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+export RELEASE_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+mise run release:plan
+mise run build:release
+mise run release:package
+mise run release:verify
+```
 
 ## Code Style
 
@@ -34,11 +51,10 @@ Run `hk check --all` for read-only file checks. If the hook fixes a file, review
 - Keep code simple (KISS) and avoid repetition (DRY)
 - Use `thiserror` to define error types
 - Use the pinned stable toolchain's default rustfmt rules. Run `cargo fmt --all` to format Rust code or `cargo fmt --all --check` to check without modifying it.
-- Before committing code, run the read-only verification and test targets:
+- Before committing, run the quality checks followed by the tests:
 
    ```bash
-   make check
-   make test
+   mise run verify  # mise run check, then mise run test
    ```
 
 ## Testing
